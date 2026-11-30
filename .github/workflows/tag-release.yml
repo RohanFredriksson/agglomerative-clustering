@@ -1,0 +1,83 @@
+name: Tag release
+
+# Releases a version once its version commit lands, so a release needs no direct push to master (Claude cloud
+# sessions can push only their own branch): the version commit comes in through a pull request, and merging it is the
+# approval. On a push to master or a patch/* branch whose package.json version has no `v<version>` tag yet, this tags
+# the commit, creates the GitHub Release and starts publish.yml for the tag.
+#
+# A release made here with GITHUB_TOKEN does not start publish.yml's `release` trigger (GitHub starts no workflows
+# from events made with that token, except dispatches), so the publish is dispatched explicitly, and runs once.
+# Releases made by hand (`gh release create`) still publish through the `release` trigger; their tag exists by the
+# time this looks, so this does nothing for them.
+on:
+  push:
+    branches: [master, 'patch/**']
+
+permissions:
+  contents: write # push the tag, create the release
+  actions: write # dispatch publish.yml
+
+concurrency:
+  group: tag-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the tags, to see whether this version is already released
+
+      - name: Is this version released?
+        id: check
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null \
+             || git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already tagged: nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the version copies and the CHANGELOG
+        if: steps.check.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          # The generated copies must agree (npm version writes them through scripts/sync-version.mjs).
+          node scripts/sync-version.mjs --check
+          # The CHANGELOG must have the released heading: `## 4.3.2`, not `## 4.3.2 (unreleased)`.
+          if ! grep -qxF "## $VERSION" CHANGELOG.md; then
+            echo "CHANGELOG.md has no '## $VERSION' heading (still '(unreleased)'?)" >&2
+            exit 1
+          fi
+
+      - name: Tag and create the release
+        if: steps.check.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
+
+          flags=(--verify-tag --generate-notes --title "v$VERSION")
+          if [[ "$VERSION" == *-* ]]; then
+            flags+=(--prerelease)
+          elif [[ "$BRANCH" == patch/* ]]; then
+            flags+=(--latest=false) # keep GitHub's "Latest" badge on the newest line
+          fi
+          gh release create "v$VERSION" "${flags[@]}"
+
+      - name: Publish
+        if: steps.check.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: gh workflow run publish.yml --ref "v$VERSION"
