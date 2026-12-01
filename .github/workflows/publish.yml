@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   id-token: write # npm trusted publishing (OIDC) and provenance
+  actions: write # start published.yml after a publish that tag-release.yml started
 
 jobs:
   publish:
@@ -65,3 +66,14 @@ jobs:
           tag=$(node scripts/dist-tag.mjs "$version" "$latest")
           echo "Publishing $version under the dist-tag $tag (latest is $latest)"
           npm publish --tag "$tag" --ignore-scripts
+
+      # published.yml runs on `workflow_run` when Publish completes, but GitHub starts no workflow from a run that
+      # GITHUB_TOKEN started (tag-release.yml's dispatch), so that one is started here, on the release tag, as
+      # `workflow_run` would have checked out. A human's run fires `workflow_run` as usual, so it is skipped here.
+      - name: Start the published-package smoke test
+        if: github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh workflow run published.yml --ref "v$version" -f version="$version"
