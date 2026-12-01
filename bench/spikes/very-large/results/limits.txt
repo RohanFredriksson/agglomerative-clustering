@@ -1,0 +1,11 @@
+# 2026-12-01 v22.23.5, dist 4.3.2, 4 cores, 15 GB RAM
+mosaic 12288x8192 (101 MP, 0.38 GiB): ok, 288588 colours, 3.4 s, 1.35 GB peak RSS
+mosaic 16896x12288 (208 MP, 0.77 GiB): ok, 288588 colours, 6.2 s, 2.54 GB peak RSS
+mosaic 21504x16384 (352 MP, 1.31 GiB): ok, 288588 colours, 9.1 s, 4.16 GB peak RSS
+mosaic 22000x22000 (484 MP, 1.80 GiB): ok, 288588 colours, 14.3 s, 5.63 GB peak RSS
+mosaic 23040x23040 (531 MP, 1.98 GiB): out-of-memory, after 3.3 s: The WebAssembly module ran out of memory (it can use up to 2 GB for one image). Scale the image down (its pixels alone are 1.98 GB; a few me
+mosaic 22000x22000 (484 MP, 1.80 GiB) p6: ok, 62422 colours, 11.6 s, 5.59 GB peak RSS
+mosaic 22000x22000 (484 MP, 1.80 GiB) oklab: ok, 288588 colours, 12.7 s, 5.63 GB peak RSS
+shifted 12288x8192 (101 MP, 0.38 GiB): ok, 1965856 colours, 25.0 s, 1.78 GB peak RSS
+shifted 16896x12288 (208 MP, 0.77 GiB): ok, 2738700 colours, 68.4 s, 3.20 GB peak RSS
+shifted 21504x16384 (352 MP, 1.31 GiB): out-of-memory, after 98.8 s: The WebAssembly module ran out of memory (it can use up to 2 GB for one image). Scale the image down (its pixels alone are 1.31 GB; a few me
