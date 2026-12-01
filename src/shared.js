@@ -49,7 +49,7 @@ export const fail = (code, message, argument) => Object.assign(new Error(message
 // worker entry rejects them before sending, as the main entry does (from 4 GB a buffer can't even be cloned to send).
 export const maxBytes = 2 ** 31;
 export const sizeText = (bytes) => bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(2)} GB` : `${Math.round(bytes / 2 ** 20)} MB`;
-export const tooLarge = (bytes) => fail('out-of-memory', `The input is ${sizeText(bytes)}, more than the WebAssembly module can hold: it has at most 2 GB in all, for the pixels and the work on them, so an image's pixel data must stay under about 1.9 GB (about 480 megapixels at 4 bytes per pixel). Scale the image down for its palette (a few megapixels give as good a one), and map a full-size image in strips with quantizeWithPalette.`);
+export const tooLarge = (bytes) => fail('out-of-memory', `The input is ${sizeText(bytes)}, more than the WebAssembly module can hold: it has at most 2 GB in all, for the pixels and the work on them, so an image's pixel data must stay under about 1.9 GB (about 480 megapixels at 4 bytes per pixel). Scale the image down for its palette (averaged down to about 4 megapixels or more, it gives nearly the same palette), and map a full-size image in strips of whole rows with \`quantizeWithPalette\`.`);
 
 // Type checks by tag rather than `instanceof`, so values from another realm (an iframe, a vm context, a test sandbox,
 // whose Uint8Array is a different constructor) are recognised. A Node Buffer is a Uint8Array by tag too.

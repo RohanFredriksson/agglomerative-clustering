@@ -10,7 +10,7 @@ For a palette, downscale first: 512 px on the long side changes the palette by a
 
 ## Servers
 
-Cap the pixel count of uploads (check the header's dimensions before decoding, as sharp's `limitInputPixels` does), use `precision: 6` (it bounds the memory an image with very many colours needs), and run the work in workers so a clustering doesn't block the event loop. One worker runs one call at a time, so create a few:
+Cap the pixel count of uploads (check the header's dimensions before decoding, as sharp's `limitInputPixels` does), use `precision: 6` (below about 1.5 GB of pixels it bounds the memory an image with very many colours needs; see [Large images](#large-images)), and run the work in workers so a clustering doesn't block the event loop. One worker runs one call at a time, so create a few:
 
 ```js
 import { createWorker } from 'agglomerative-clustering/worker';
@@ -54,8 +54,8 @@ An image's pixel data must stay under about 1.9 GB (about 480 megapixels of RGBA
 <!-- bench/spikes/very-large/strips.mjs → results/strips.txt, results/strips-mse.txt -->
 **To map the full image, map it in strips** of whole rows with `quantizeWithPalette` (or `quantizeToIndicesWithPalette`), each strip an image object with its own `height`:
 - Undithered, the result is identical to one call's.
-- Ordered dithering is identical when every strip but the last is a multiple of 8 rows high (its pattern repeats every 8 rows). Other heights move the pattern at each strip edge: with 501-row strips, 37% of pixels differed.
-- Error diffusion (`'floyd-steinberg'`, `'atkinson'`) can't carry its error from one strip into the next, so the first rows of each strip are barely dithered, a faint band at each strip edge. The overall error is the same as one call's.
+- Ordered dithering is identical when every strip but the last is a multiple of 8 rows high (its pattern repeats every 8 rows). Other heights can move the pattern at each strip edge: with 501-row strips, 37% of pixels differed (with 500-row strips none did, as rows 4 apart pick the same step at 16 steps or fewer, but don't rely on that).
+- Error diffusion (`'floyd-steinberg'`, `'atkinson'`) can't carry its error from one strip into the next, so the first rows of each strip are barely dithered, a faint band at each strip edge, and the pattern below differs (about a quarter of the pixels with Floyd–Steinberg, 6 to 12% with Atkinson). The overall error is the same as one call's.
 
 <!-- bench/spikes/very-large/shift.mjs → results/shift.txt -->
 **Partly transparent images** count weights in 1/255 of a pixel, in 32 bits, so once their summed alpha passes about 8.4 million opaque pixels' worth (8.4 megapixels when nearly every pixel is opaque, 16.8 at half alpha), all weights are halved (or quartered, and so on) to fit. Ward's merges follow small changes to the weights, so the palettes differ from the exact ones: by +0.85% in mapping error on average, between −10% and +13%, for 2 to 256 colours on a 19-megapixel image. Images whose pixels are all opaque or fully transparent count whole pixels and never need this.
