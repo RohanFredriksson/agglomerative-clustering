@@ -9,3 +9,5 @@ mosaic 22000x22000 (484 MP, 1.80 GiB) oklab: ok, 288588 colours, 12.7 s, 5.63 GB
 shifted 12288x8192 (101 MP, 0.38 GiB): ok, 1965856 colours, 25.0 s, 1.78 GB peak RSS
 shifted 16896x12288 (208 MP, 0.77 GiB): ok, 2738700 colours, 68.4 s, 3.20 GB peak RSS
 shifted 21504x16384 (352 MP, 1.31 GiB): out-of-memory, after 98.8 s: The WebAssembly module ran out of memory (it can use up to 2 GB for one image). Scale the image down (its pixels alone are 1.31 GB; a few me
+shifted 22000x22000 (484 MP, 1.80 GiB) p6: out-of-memory, after 21.0 s: The WebAssembly module ran out of memory (it can use up to 2 GB for one image). Scale the image down (its pixels alone are 1.80 GB; a few me
+alpha 12288x8192 (101 MP, 0.38 GiB): ok, 288588 colours, 3.3 s, 1.35 GB peak RSS
