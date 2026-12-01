@@ -304,12 +304,14 @@ const retireIfLarge = (instance) => {
     if (instance.HEAPU8 && instance.HEAPU8.length > (startSizes.get(instance) ?? releaseStart) + retireAfter) {discard(instance);}
 };
 // What to try depends on the call: a large input has to shrink whatever else changes, and `precision: 6` helps only a
-// clustering (`precision` given) that isn't already at 6 or below.
+// clustering (`precision` given) that isn't already at 6 or below, and only while the pixels leave room for the colours,
+// which are counted at full precision before they are grouped: a colour-rich image passed at 1.31 GB of pixels and
+// failed at 1.80 GB (bench/spikes/very-large/results/limits.txt, limits-varied.txt).
 const outOfMemory = (bytes, precision) => {
     const large = bytes >= 2 ** 28;
     const tries = [];
-    if (large) {tries.push(`scale the image down (its pixels alone are ${sizeText(bytes)}; a few megapixels give as good a palette)`);}
-    if (precision > 6) {tries.push('try `precision: 6`, which bounds the memory an image with very many colours needs');}
+    if (large) {tries.push(`scale the image down for the palette (its pixels alone are ${sizeText(bytes)}; averaged down to 4 megapixels or more, it gives nearly the same palette) and map the full image in strips with quantizeWithPalette`);}
+    if (precision > 6 && bytes < 1.5 * 2 ** 30) {tries.push('try `precision: 6`, which bounds the memory an image with very many colours needs');}
     if (!large) {tries.push('use a smaller image');}
     const text = tries.join(', or ');
     return fail('out-of-memory', `The WebAssembly module ran out of memory (it can use up to 2 GB for one image). ${text[0].toUpperCase()}${text.slice(1)}.`);

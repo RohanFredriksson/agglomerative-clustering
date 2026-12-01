@@ -43,7 +43,22 @@ const swatches = await run('buildSwatches', image, 8, { precision: 6, signal: co
 
 ## Large images
 
-An image's pixel data must stay under about 1.9 GB (about 480 megapixels of RGBA: 22000 × 22000 works), as one WebAssembly instance holds at most 2 GB for the pixels and the work on them. Larger input is rejected up front with `out-of-memory`, giving its size. For a palette of a huge image, scale it down (a few megapixels give as good a palette); to map a full-size image, map it in strips with `quantizeWithPalette`.
+An image's pixel data must stay under about 1.9 GB (about 480 megapixels of RGBA: 22000 × 22000 works), as one WebAssembly instance holds at most 2 GB for the pixels and the work on them. Larger input is rejected up front with `out-of-memory`, giving its size.
+
+<!-- bench/spikes/very-large/limits.sh → results/limits.txt, results/limits-varied.txt (mosaics of the Kodak photos) -->
+**An image with many colours runs out well before that,** as its colour table shares the 2 GB with the pixels. On mosaics of Kodak photos, one with 0.29 million colours (like an ordinary photo) clustered at 484 megapixels in 14 s, while one with 2.6 million colours clustered at 101 megapixels (81 s) and ran out at 352. `precision: 6` got a colour-rich image through at 352 megapixels (18.5 s) but not at 484, since colours are counted at full precision before they are grouped. Peak memory was 5.6 GB at 484 megapixels, as the caller's pixels and the module's copy both exist.
+
+<!-- bench/spikes/very-large/recipe.mjs down → results/down.txt -->
+**For the palette of a huge image, scale it down** with an averaging filter (each pixel the mean of a block). On 101-megapixel mosaics, a palette from a copy averaged down to 4 megapixels or more mapped the full image with an error within 3% of the full image's own palette at 16 to 256 colours (−0.9% to +3.2%; up to 7.5% at 4 colours), and clustered in 2 to 7 s. Below 1 megapixel the gap reached 14% at 256 colours.
+
+<!-- bench/spikes/very-large/strips.mjs → results/strips.txt, results/strips-mse.txt -->
+**To map the full image, map it in strips** of whole rows with `quantizeWithPalette` (or `quantizeToIndicesWithPalette`), each strip an image object with its own `height`:
+- Undithered, the result is identical to one call's.
+- Ordered dithering is identical when every strip but the last is a multiple of 8 rows high (its pattern repeats every 8 rows). Other heights move the pattern at each strip edge: with 501-row strips, 37% of pixels differed.
+- Error diffusion (`'floyd-steinberg'`, `'atkinson'`) can't carry its error from one strip into the next, so the first rows of each strip are barely dithered, a faint band at each strip edge. The overall error is the same as one call's.
+
+<!-- bench/spikes/very-large/shift.mjs → results/shift.txt -->
+**Partly transparent images** count weights in 1/255 of a pixel, in 32 bits, so once their summed alpha passes about 8.4 million opaque pixels' worth (8.4 megapixels when nearly every pixel is opaque, 16.8 at half alpha), all weights are halved (or quartered, and so on) to fit. Ward's merges follow small changes to the weights, so the palettes differ from the exact ones: by +0.85% in mapping error on average, between −10% and +13%, for 2 to 256 colours on a 19-megapixel image. Images whose pixels are all opaque or fully transparent count whole pixels and never need this.
 
 <!-- bench/spikes/slicing-build/slices.mjs → results-slices.txt -->
 With `signal` or `onProgress`, clustering runs in slices of about 10 ms, every step of it, so an abort takes effect within a slice. A slice can overrun a little: the longest measured was 25 ms on a 12-megapixel photo and 37 ms on 4 megapixels of noise at full precision (before 3.6.0, building the grid and writing the result ran in one piece: 220 ms on that photo and 1.4 s on that noise in OKLab). Progress moves unevenly, since merging takes most of the time.

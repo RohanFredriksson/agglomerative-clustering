@@ -78,7 +78,7 @@ Weighing them: for a palette, R1 is short, documented, as good as exact within t
 - The "~16.8 MP" in `src/clustering.cpp`, CLAUDE.md, the ROADMAP and `docs/` (all in one change): the shift starts at a summed alpha of (2³¹ − 1) / 255 pixels, 8.4 MP of a mostly opaque image with some translucent pixels, and its effect is the measured one (palettes change from k = 2, MSE +0.85% on average, either way; `shift.txt`), not a quality loss.
 - Every new figure gets its source comment, and says it was measured on Kodak mosaics.
 
-The maintainer decides.
+**Decided 2026-12-01 by the maintainer: wait, and fix the docs** ("let's do what you recommend"). The built-in is recorded under ROADMAP "Later, if asked for".
 
 **Reviewed (2026-12-01):**
 - **`scope-steward`: wait.** Test 2 fails ("A feature nobody asked for is not added"; the maintainer's request came with no use case). Test 4 is unmeasured for B1. R2 stays evidence only: over the recipe length, needs internals, easy to copy wrong. The docs fixes are in scope, with these points:
