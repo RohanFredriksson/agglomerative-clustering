@@ -1,1 +1,4 @@
 # 2026-12-01 v22.23.5, dist 4.3.2
+A 3072x2048 (6.3 MP, summed alpha 0.37 x 2^31, shift 0); B = A x 2 (12.6 MP, shift 0)
+k = 2..256: 255 of 255 palettes identical to the exact one
+A 3072x2048 (6.3 MP, summed alpha 0.37 x 2^31, shift 0); B = A x 3 (18.9 MP, shift 1)
