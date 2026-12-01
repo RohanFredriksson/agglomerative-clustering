@@ -12,3 +12,6 @@ exact mosaic 6144x4096 (25 MP): direct 2.2 s (image made beforehand), recipe 2.0
 exact alpha 6144x4096 (25 MP): direct 2.3 s (image made beforehand), recipe 2.1 s (making the rows included), 288588 / 288588 colours, 0.50 GB peak RSS
   k = 2..256: 0 of 255 palettes identical to direct
   where they differ, recipe MSE against direct: mean 0.51%, from -3.89% to 12.13%
+exact varied 6144x4096 (25 MP): direct 6.0 s (image made beforehand), recipe 6.3 s (making the rows included), 768739 / 768739 colours, 0.63 GB peak RSS
+  k = 2..256: 0 of 255 palettes identical to direct
+  where they differ, recipe MSE against direct: mean -0.03%, from -9.93% to 3.25%

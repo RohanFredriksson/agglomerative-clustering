@@ -1,0 +1,4 @@
+varied 12288x8192 (101 MP, 0.38 GiB): ok, 2559091 colours, 81.3 s, 1.97 GB peak RSS
+varied 21504x16384 (352 MP, 1.31 GiB): out-of-memory, after 117.1 s: The WebAssembly module ran out of memory (it can use up to 2 GB for one image). Scale the image down (its pixels alone are 1.31 GB; a few me
+varied 22000x22000 (484 MP, 1.80 GiB): out-of-memory, after 22.5 s: The WebAssembly module ran out of memory (it can use up to 2 GB for one image). Scale the image down (its pixels alone are 1.80 GB; a few me
+varied 22000x22000 (484 MP, 1.80 GiB) p6: out-of-memory, after 21.7 s: The WebAssembly module ran out of memory (it can use up to 2 GB for one image). Scale the image down (its pixels alone are 1.80 GB; a few me

@@ -1,3 +1,7 @@
 over mosaic 32768x32768 (1074 MP): recipe ok, 288588 colours, 30.2 s (making the rows included), 0.36 GB peak RSS
   k=16: MSE 164.476, mapped in strips in 45.0 s
   k=256: MSE 21.065, mapped in strips in 55.9 s
+over shifted 32768x32768 (1074 MP): recipe ok, 3198080 colours, 131.1 s (making the rows included), 1.11 GB peak RSS
+  k=16: MSE 281.579, mapped in strips in 54.2 s
+  k=256: MSE 38.112, mapped in strips in 69.1 s
+done
