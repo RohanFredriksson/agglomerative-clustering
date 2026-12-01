@@ -437,7 +437,8 @@ private:
                 size_t length = clustering_header + 3 + clustering_record * (this->n - 1);
                 this->clustering.resize(length + (7 + 9 - length % 9) % 9, 0);
 
-                // The grid counts in 32 bits. Weights only exceed that for partly transparent images above ~16.8 MP;
+                // The grid counts in 32 bits. Weights only exceed that for partly transparent images whose summed alpha
+                // passes 2^31 - 1 (in 1/255 of a pixel: 8.4 MP of nearly opaque pixels, 16.8 MP at half alpha);
                 // scale those down by the smallest power of two that fits, keeping every visible colour at least 1.
                 uint64_t total = 0;
                 for (uint64_t count : this->unique_counts) {total += count;}

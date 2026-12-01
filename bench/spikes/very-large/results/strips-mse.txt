@@ -1,0 +1,4 @@
+mosaic 6144x4096, strips of 512 rows, no dither: 0 pixels differ (0.000%), ; MSE against the source: one call 163.710, strips 163.710; in each strip's first 2 rows: one call 124.403, strips 124.403
+mosaic 6144x4096, strips of 512 rows, floyd-steinberg: 6676508 pixels differ (26.530%), 2% of them in a strip's first 8 rows, deepest 511 rows in; MSE against the source: one call 453.423, strips 446.972; in each strip's first 2 rows: one call 555.398, strips 178.397
+mosaic 6144x4096, strips of 512 rows, atkinson: 1785343 pixels differ (7.094%), 3% of them in a strip's first 8 rows, deepest 511 rows in; MSE against the source: one call 214.378, strips 214.301; in each strip's first 2 rows: one call 153.095, strips 130.495
+mosaic 6144x4096, strips of 512 rows, ordered: 0 pixels differ (0.000%), ; MSE against the source: one call 477.378, strips 477.378; in each strip's first 2 rows: one call 394.876, strips 394.876

@@ -1,0 +1,8 @@
+# 2026-12-01 v22.23.5, dist 4.3.2
+A 3072x2048 (6.3 MP, summed alpha 0.37 x 2^31, shift 0); B = A x 2 (12.6 MP, shift 0)
+k = 2..256: 255 of 255 palettes identical to the exact one
+A 3072x2048 (6.3 MP, summed alpha 0.37 x 2^31, shift 0); B = A x 3 (18.9 MP, shift 1)
+k = 2..256: 0 of 255 palettes identical to the exact one
+  where they differ, MSE against exact: mean 0.85%, from -9.99% to 13.34%; first differing k = 2
+A 3072x2048 (6.3 MP, summed alpha 0.37 x 2^31, shift 0); B = A x 8 (50.3 MP, shift 2)
+k = 2..256: 255 of 255 palettes identical to the exact one

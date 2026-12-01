@@ -1,0 +1,13 @@
+mosaic 6144x4096, strips of 512 rows, no dither: 0 pixels differ (0.000%), 
+mosaic 6144x4096, strips of 512 rows, floyd-steinberg: 6676508 pixels differ (26.530%), 2% of them in a strip's first 8 rows, deepest 511 rows in
+mosaic 6144x4096, strips of 512 rows, atkinson: 1785343 pixels differ (7.094%), 3% of them in a strip's first 8 rows, deepest 511 rows in
+mosaic 6144x4096, strips of 512 rows, ordered: 0 pixels differ (0.000%), 
+mosaic 6144x4096, strips of 500 rows, no dither: 0 pixels differ (0.000%), 
+mosaic 6144x4096, strips of 500 rows, floyd-steinberg: 6700853 pixels differ (26.627%), 2% of them in a strip's first 8 rows, deepest 499 rows in
+mosaic 6144x4096, strips of 500 rows, atkinson: 1516780 pixels differ (6.027%), 4% of them in a strip's first 8 rows, deepest 499 rows in
+mosaic 6144x4096, strips of 500 rows, ordered: 0 pixels differ (0.000%), 
+ALLDONE
+mosaic 6144x4096, strips of 501 rows, no dither: 0 pixels differ (0.000%), 
+mosaic 6144x4096, strips of 501 rows, floyd-steinberg: 7374762 pixels differ (29.305%), 2% of them in a strip's first 8 rows, deepest 500 rows in
+mosaic 6144x4096, strips of 501 rows, atkinson: 3045307 pixels differ (12.101%), 2% of them in a strip's first 8 rows, deepest 500 rows in
+mosaic 6144x4096, strips of 501 rows, ordered: 9235141 pixels differ (36.697%), 2% of them in a strip's first 8 rows, deepest 500 rows in
