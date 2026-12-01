@@ -26,10 +26,11 @@ The maintainer, 2026-12-01: "let's look at the very large images brief", choosin
 | `varied`, 101 MP (2.6 M colours) | ok, 81 s, 2.0 GB | `limits-varied.txt` |
 | `varied`, 352 MP; 484 MP; 484 MP at `precision: 6` | `out-of-memory` (after 117, 23 and 22 s) | `limits-varied.txt` |
 | `shifted`, 352 MP; 484 MP at `precision: 6` | `out-of-memory` (after 99 and 21 s) | `limits.txt` |
+| `shifted`, 352 MP at `precision: 6` | ok, 18.5 s, 4.3 GB | `limits.txt` |
 
 So there are three limits, and the docs describe one:
 1. **Pixel bytes** (documented): about 1.9 GB, 480 MP of RGBA. The pixels sit in the WebAssembly heap for the whole call.
-2. **Pixels plus colours** (not documented): a colour-rich image fails far below that. `varied` worked at 101 MP and failed at 352. `precision: 6` doesn't rescue it, because the colours are counted at 8 bits before they are grouped. Yet the `out-of-memory` message suggests `precision: 6` for every full-precision call.
+2. **Pixels plus colours** (not documented): a colour-rich image fails far below that. `varied` worked at 101 MP and failed at 352. `precision: 6` rescues it at 352 MP (`shifted`: 18.5 s), but not at 484 MP, because the colours are counted at 8 bits before they are grouped, beside 1.8 GB of pixels. Yet the `out-of-memory` message suggests `precision: 6` for every full-precision call, a long run wasted at that size.
 3. **Translucent weights** (documented as "above about 16.8 MP"). It applies only to images with some partly transparent pixel (fully opaque and binary-alpha images count whole pixels, exact up to 2³¹ − 1 pixels), and starts when their summed alpha passes 2³¹ − 1 in 1/255 of a pixel: 8.4 MP when nearly all pixels are opaque, 16.8 MP at half alpha. Measured against an exact reference (B = A repeated 3 times; the control, repeated twice with no shift, gives 255 of 255 identical palettes), the shift changes every palette from k = 2 to 256. Their MSE is +0.85% on average, from −10% to +13% (`shift.txt`). Repeating 8 times shifts by 2 bits exactly, so nothing changes there. Ward's hierarchy follows small weight changes all the way to k = 2. The change is real but direction-free, and nobody has noticed it.
 
 Peak memory is also high: 5.6 GB at 484 MP, because the caller's array and the heap copy both hold the pixels.
@@ -73,7 +74,7 @@ Weighing them: for a palette, R1 is short, documented, as good as exact within t
 
 **Wait** on the built-in: record it under "Later, if asked for" with B1 as its shape, reopened by any user or round that hits `out-of-memory` on a large image they need at full size, especially with dithering. **Fix the docs now** (not a new capability, so no brief needed for it):
 - `docs/performance.md` "Large images": colour-rich images run out far below 480 MP (`varied`: 101 MP ok, 352 MP not), and `precision: 6` doesn't help with that. Add the measured downscale numbers in place of "a few megapixels give as good a palette". For strips: multiples of 8 rows for ordered dithering, and error diffusion that restarts per strip.
-- The `out-of-memory` message: it can't know at the failure whether colours or pixels ran it out, so lead with scaling down (and mapping in strips) for any input over about 256 MB, and keep `precision: 6` as the second suggestion only below that. A CHANGELOG line; check the text isn't promised in `docs/api.md` or tests.
+- The `out-of-memory` message: it can't know at the failure whether colours or pixels ran it out, so for any input over about 256 MB lead with scaling down (and mapping in strips), and offer `precision: 6` only while the pixels are under about 1.5 GB (it worked at 1.31 GB and failed at 1.80 GB). A CHANGELOG line; check the text isn't promised in `docs/api.md` or tests.
 - The "~16.8 MP" in `src/clustering.cpp`, CLAUDE.md, the ROADMAP and `docs/` (all in one change): the shift starts at a summed alpha of (2³¹ − 1) / 255 pixels, 8.4 MP of a mostly opaque image with some translucent pixels, and its effect is the measured one (palettes change from k = 2, MSE +0.85% on average, either way; `shift.txt`), not a quality loss.
 - Every new figure gets its source comment, and says it was measured on Kodak mosaics.
 

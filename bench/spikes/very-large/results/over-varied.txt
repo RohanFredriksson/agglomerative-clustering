@@ -1,1 +1,4 @@
 over varied 32768x32768 (1074 MP): recipe ok, 2795808 colours, 122.3 s (making the rows included), 1.02 GB peak RSS
+  k=16: MSE 307.056, mapped in strips in 65.8 s
+  k=256: MSE 50.528, mapped in strips in 81.0 s
+done

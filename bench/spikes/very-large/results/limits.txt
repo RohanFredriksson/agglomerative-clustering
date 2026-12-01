@@ -13,3 +13,5 @@ shifted 22000x22000 (484 MP, 1.80 GiB) p6: out-of-memory, after 21.0 s: The WebA
 alpha 12288x8192 (101 MP, 0.38 GiB): ok, 288588 colours, 3.3 s, 1.35 GB peak RSS
 alpha 22000x22000 (484 MP, 1.80 GiB): ok, 288588 colours, 13.1 s, 5.63 GB peak RSS
 done
+shifted 21504x16384 (352 MP, 1.31 GiB) p6: ok, 174816 colours, 18.5 s, 4.30 GB peak RSS
+P6DONE
