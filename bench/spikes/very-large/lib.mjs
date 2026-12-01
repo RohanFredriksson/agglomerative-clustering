@@ -4,10 +4,13 @@
 //            no colours beyond the photos' own (about 1.3 million in all), like a large photo of ordinary content.
 //   shifted: the same tiles, each shifted in colour by 7 × tile index per channel (mod 256), as wasm-size/limits.mjs's
 //            "photo": many more colours, a heavy case.
+//   varied:  the same tiles with each tile's channels permuted ((t / 24) mod 6) and, for (t / 144) odd, inverted: many
+//            colours (about 3.6 million at 101 MP) with no edges inside a tile beyond the photo's own (shifted wraps).
 //   alpha:   mosaic with alpha 1..255 in a diagonal ramp per tile (partly transparent everywhere but the ramp's top).
 import { KODAK_IMAGES, ensureImage, getImageRgba } from '../../../fixtures/kodak.js';
 
 const TW = 768, TH = 512;
+const PERMS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 let tiles;
 export const loadTiles = async () => {
     if (tiles) {return tiles;}
@@ -39,6 +42,9 @@ export const fillRows = (kind, width, y0, y1, out) => {
             if (kind === 'shifted') {
                 const sh = (7 * t) & 255;
                 out[d] = (tile[s] + sh) & 255; out[d + 1] = (tile[s + 1] + sh) & 255; out[d + 2] = (tile[s + 2] + sh) & 255; out[d + 3] = 255;
+            } else if (kind === 'varied') {
+                const p = PERMS[Math.floor(t / 24) % 6], inv = Math.floor(t / 144) & 1 ? 255 : 0;
+                out[d] = inv ^ tile[s + p[0]]; out[d + 1] = inv ^ tile[s + p[1]]; out[d + 2] = inv ^ tile[s + p[2]]; out[d + 3] = 255;
             } else {
                 out[d] = tile[s]; out[d + 1] = tile[s + 1]; out[d + 2] = tile[s + 2];
                 out[d + 3] = kind === 'alpha' ? 1 + Math.floor(254 * ((x % TW) + (y % TH)) / (TW + TH - 2)) : 255;

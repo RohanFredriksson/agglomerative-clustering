@@ -1,0 +1,14 @@
+exact mosaic 3072x2048 (6 MP): direct 1.1 s (image made beforehand), recipe 1.1 s (making the rows included), 226840 / 226840 colours, 0.34 GB peak RSS
+  k = 2..256: 255 of 255 palettes identical to direct
+exact alpha 3072x2048 (6 MP): direct 1.5 s (image made beforehand), recipe 1.3 s (making the rows included), 226840 / 226840 colours, 0.33 GB peak RSS
+  k = 2..256: 255 of 255 palettes identical to direct
+exact mosaic 3072x2048 (6 MP) p6: direct 0.5 s (image made beforehand), recipe 0.6 s (making the rows included), 53373 / 53373 colours, 0.31 GB peak RSS
+  k = 2..256: 255 of 255 palettes identical to direct
+exact mosaic 3072x2048 (6 MP) oklab: direct 1.2 s (image made beforehand), recipe 1.2 s (making the rows included), 226840 / 226840 colours, 0.35 GB peak RSS
+  k = 2..256: 255 of 255 palettes identical to direct
+exact mosaic 6144x4096 (25 MP): direct 2.2 s (image made beforehand), recipe 2.0 s (making the rows included), 288588 / 288588 colours, 0.51 GB peak RSS
+  k = 2..256: 0 of 255 palettes identical to direct
+  where they differ, recipe MSE against direct: mean -0.41%, from -6.00% to 3.14%
+exact alpha 6144x4096 (25 MP): direct 2.3 s (image made beforehand), recipe 2.1 s (making the rows included), 288588 / 288588 colours, 0.50 GB peak RSS
+  k = 2..256: 0 of 255 palettes identical to direct
+  where they differ, recipe MSE against direct: mean 0.51%, from -3.89% to 12.13%
