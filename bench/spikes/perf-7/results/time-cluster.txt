@@ -1,0 +1,18 @@
+mode cluster runs 11; load before 2.02/1.52/1.44
+image	config	base ms	bo ms	bor ms	bo change	bor change	identical
+kodim23	rgb8	119	117	117	-2.3%	-2.3%	yes
+kodim23	rgb6	40	40	40	-1.4%	-0.5%	yes
+kodim23	oklab8	131	132	132	0.3%	0.5%	yes
+kodim03	rgb8	53	53	53	-0.8%	-0.4%	yes
+kodim03	rgb6	22	21	22	-1.6%	1.0%	yes
+kodim03	oklab8	56	57	58	0.7%	2.0%	yes
+kodim14	rgb8	83	83	81	-0.1%	-1.7%	yes
+kodim14	rgb6	34	34	34	-0.7%	-0.1%	yes
+kodim14	oklab8	105	107	106	1.3%	0.3%	yes
+mosaic	rgb8	800	810	818	1.2%	2.4%	yes
+mosaic	rgb6	245	245	246	-0.0%	0.5%	yes
+mosaic	oklab8	1354	1368	1347	1.0%	-0.5%	yes
+flat	rgb8	1	1	2	-2.2%	43.6%	yes
+flat	rgb6	1	2	2	21.4%	41.2%	yes
+flat	oklab8	1	1	2	-1.6%	45.3%	yes
+load after 1.19/1.36/1.39; outputs that differ: 0

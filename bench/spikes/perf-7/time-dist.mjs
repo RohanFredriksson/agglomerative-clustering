@@ -40,7 +40,7 @@ for (const name of imagesArg.split(',')) {
         const m = times.map(median);
         const same = outs.every((o) => o === outs[0]);
         if (!same) different++;
-        console.log([name, cfg, ...m.map((x) => x.toFixed(0)), ...m.slice(1).map((x) => ((x / m[0] - 1) * 100).toFixed(1) + '%'), same ? 'yes' : 'NO'].join('\t'));
+        console.log([name, cfg, ...m.map((x) => x.toFixed(x < 10 ? 2 : 0)), ...m.slice(1).map((x) => ((x / m[0] - 1) * 100).toFixed(1) + '%'), same ? 'yes' : 'NO'].join('\t'));
     }
 }
 console.log(`load after ${load()}; outputs that differ: ${different}`);

@@ -1,0 +1,11 @@
+mode cluster runs 15; load before 1.01/1.31/1.37
+image	config	base ms	bsearch ms	offer2 ms	runs ms	bsearch change	offer2 change	runs change	identical
+kodim23	rgb8	124	124	126	125	0.1%	1.6%	0.7%	yes
+kodim23	rgb6	42	42	43	43	-1.1%	1.8%	2.0%	yes
+kodim14	rgb8	93	92	96	95	-1.0%	3.0%	1.9%	yes
+kodim14	rgb6	36	35	37	36	-2.4%	1.5%	0.1%	yes
+mosaic	rgb8	734	726	740	753	-1.2%	0.8%	2.5%	yes
+mosaic	rgb6	248	243	248	248	-2.0%	0.3%	0.3%	yes
+flat	rgb8	1.58	1.52	1.56	2.22	-4.1%	-1.7%	40.1%	yes
+flat	rgb6	1.58	1.51	1.56	2.22	-4.2%	-1.3%	40.7%	yes
+load after 1.00/1.23/1.34; outputs that differ: 0
