@@ -1,0 +1,19 @@
+mode map runs 11; load before 0.89/1.16/0.66
+image	config	base ms	fs8 ms	noclear ms	both ms	fs8 change	noclear change	both change	identical
+kodim23	fs	15	14	15	14	-7.2%	0.2%	-9.2%	yes
+kodim23	atkinson	18	15	19	15	-18.1%	1.6%	-18.7%	yes
+kodim23	ordered	52	52	50	51	0.5%	-3.2%	-2.5%	yes
+kodim23	none	4	4	4	4	-0.4%	-0.2%	-0.3%	yes
+kodim03	fs	15	14	15	14	-8.4%	1.9%	-7.7%	yes
+kodim03	atkinson	19	15	18	15	-21.6%	-1.3%	-21.2%	yes
+kodim03	ordered	27	27	26	26	0.1%	-3.8%	-3.6%	yes
+kodim03	none	3	3	3	3	0.3%	0.8%	-0.6%	yes
+kodim14	fs	16	14	16	14	-8.1%	-0.7%	-8.9%	yes
+kodim14	atkinson	18	15	19	15	-18.8%	1.7%	-18.5%	yes
+kodim14	ordered	42	42	41	41	0.7%	-2.2%	-1.9%	yes
+kodim14	none	4	4	4	4	-1.3%	-1.7%	0.7%	yes
+mosaic	fs	366	338	364	345	-7.7%	-0.4%	-5.6%	yes
+mosaic	atkinson	451	360	460	359	-20.1%	1.9%	-20.5%	yes
+mosaic	ordered	612	611	603	607	-0.1%	-1.4%	-0.8%	yes
+mosaic	none	110	110	110	112	-0.1%	-0.5%	1.7%	yes
+load after 0.98/1.11/0.69; outputs that differ: 0

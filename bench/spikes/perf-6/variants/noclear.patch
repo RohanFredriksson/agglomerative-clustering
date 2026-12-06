@@ -1,0 +1,29 @@
+--- a/clustering.cpp	2026-12-06 08:16:40.637172088 +0000
++++ b/clustering.cpp	2026-12-06 08:17:14.764219601 +0000
+@@ -956,7 +956,7 @@
+     float recipe_strength = 0.0f;
+     int recipe_bits = 0;
+     std::vector<uint32_t> recipe_keys;
+-    std::vector<int32_t> recipes;
++    std::unique_ptr<int32_t[]> recipes;  // not cleared: a slot is read only after its key says it was written
+     std::vector<uint64_t> brightness;
+     typedef int32_t i32x4 __attribute__((vector_size(16)));
+     bool scan = false;
+@@ -1056,7 +1056,7 @@
+             while (image_bits < bits && (size_t(1) << image_bits) < 2 * this->pixels) {image_bits++;}
+             this->recipe_bits = std::max(4, std::min(bits, image_bits));
+             this->recipe_keys.assign(size_t(1) << this->recipe_bits, std::numeric_limits<uint32_t>::max());
+-            this->recipes.resize((size_t(1) << this->recipe_bits) * this->steps);
++            this->recipes.reset(new int32_t[(size_t(1) << this->recipe_bits) * this->steps]);
+             // Brightness for sorting a recipe: luma in RGB (in integers, so ties are exact), L in OKLab. Ties go to the
+             // smaller packed RGB key, so the order, and the output, don't depend on the palette's order. Both go into
+             // one 64-bit order key per entry, so a comparison is one load and one compare.
+@@ -1296,7 +1296,7 @@
+             const float recipe_strength = this->recipe_strength;
+             const int recipe_bits = this->recipe_bits;
+             uint32_t* const recipe_keys = this->recipe_keys.data();
+-            int32_t* const recipes = this->recipes.data();
++            int32_t* const recipes = this->recipes.get();
+             const uint64_t* const brightness = this->brightness.data();
+             const bool scan = this->scan;
+             const size_t groups = this->groups;
