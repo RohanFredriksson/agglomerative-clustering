@@ -1,0 +1,5 @@
+| image | config | base Ir | runs Ir | runs vs base | identical |
+|---|---|---|---|---|---|
+| flat | oklab8 | 24.8 M | 21.2 M | -14.56% | yes |
+| flat | rgb6 | 24.7 M | 21.1 M | -14.63% | yes |
+| flat | rgb8 | 24.7 M | 21.0 M | -14.64% | yes |

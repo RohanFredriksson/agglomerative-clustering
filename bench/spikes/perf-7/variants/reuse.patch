@@ -1,0 +1,65 @@
+--- a/clustering.cpp	2026-12-06 08:46:46.506599681 +0000
++++ b/clustering.cpp	2026-12-06 08:52:00.224802338 +0000
+@@ -963,6 +963,8 @@
+     size_t groups = 0;
+     std::vector<i32x4> scan_r, scan_g, scan_b;
+     std::vector<int32_t> scan_index;
++    // For each distinct entry, the least squared distance to any other (a huge value for a palette of one).
++    std::vector<int32_t> clearance;
+     // Floyd-Steinberg and Atkinson with at most 8 colours: two groups of the same layout, scanned for every target.
+     bool tiny = false;
+     i32x4 tiny_r[2], tiny_g[2], tiny_b[2];
+@@ -1113,6 +1115,20 @@
+                     this->scan_b[i / 4][i % 4] = this->points[size_t(source)][2];
+                     this->scan_index[i] = source;
+                 }
++                // A target closer to an entry than half that entry's distance to every other is strictly nearest it
++                // (triangle inequality: every other entry is further than D - d > d), so it can't tie.
++                this->clearance.assign(this->points.size(), std::numeric_limits<int32_t>::max());
++                for (size_t a = 0; a < this->points.size(); a++) {
++                    for (size_t b = 0; b < this->points.size(); b++) {
++                        if (a == b) {continue;}
++                        int32_t d = 0;
++                        for (int c = 0; c < 3; c++) {
++                            const int32_t v = int32_t(this->points[a][c]) - int32_t(this->points[b][c]);
++                            d += v * v;
++                        }
++                        this->clearance[a] = std::min(this->clearance[a], d);
++                    }
++                }
+             }
+         } else if (dither_method == 1) {
+             // Atkinson: three rows of error, with two pixels of padding on each side so no neighbour needs a check.
+@@ -1396,7 +1412,10 @@
+                 const int32_t least = pairs[0] < pairs[1] ? pairs[0] : pairs[1];
+                 return scan_index[size_t(least & 127)];
+             };
+-            auto pick_recipe = [&](float* wanted) __attribute__((always_inline)) -> int32_t {
++            const int32_t* const clearance = this->clearance.data();
++            // `guess` is the step before's entry (or -1): within half its clearance of the target it is the nearest
++            // (2d < D, in squared whole numbers 4 d^2 < D^2), and the scan is skipped.
++            auto pick_recipe = [&](float* wanted, int32_t guess) __attribute__((always_inline)) -> int32_t {
+                 if (!scan) {return pick(wanted);}
+                 bool outside = false;
+                 for (int c = 0; c < 3; c++) {
+@@ -1419,6 +1438,11 @@
+                     wanted[c] = std::clamp(wanted[c], 0.0f, limit);
+                     target[c] = round_nonnegative(wanted[c]);
+                 }
++                if (guess >= 0) {
++                    const Point& g = points[size_t(guess)];
++                    const int32_t dr = target[0] - int32_t(g[0]), dg = target[1] - int32_t(g[1]), db = target[2] - int32_t(g[2]);
++                    if (4 * (dr * dr + dg * dg + db * db) < clearance[size_t(guess)]) {return guess;}
++                }
+                 return scan_nearest_inside(target);
+             };
+             // A recipe of many steps over a large palette can take tens of microseconds, so the clock is also read after
+@@ -1443,7 +1467,7 @@
+                         for (size_t i = 0; i < steps; i++) {
+                             float wanted[3];
+                             for (int c = 0; c < 3; c++) {wanted[c] = float(base[c]) + e[c] * recipe_strength;}
+-                            const int32_t chosen = pick_recipe(wanted);
++                            const int32_t chosen = pick_recipe(wanted, i > 0 ? recipe[i - 1] : -1);
+                             recipe[i] = chosen;
+                             for (int c = 0; c < 3; c++) {e[c] += float(base[c]) - float(points[size_t(chosen)][c]);}
+                         }

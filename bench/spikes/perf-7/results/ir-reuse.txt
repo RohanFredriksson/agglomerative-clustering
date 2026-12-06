@@ -1,0 +1,20 @@
+| image | k | method | base Ir | reuse Ir | reuse vs base | identical |
+|---|---|---|---|---|---|---|
+| kodim23 | 2 | ordered | 1142.2 M | 1166.4 M | +2.12% | yes |
+| kodim23 | 4 | ordered | 279.7 M | 285.8 M | +2.21% | yes |
+| kodim23 | 7 | ordered | 324.3 M | 330.2 M | +1.81% | yes |
+| kodim23 | 16 | ordered | 415.3 M | 421.9 M | +1.58% | yes |
+| kodim23 | 64 | ordered | 966.5 M | 966.5 M | +0.00% | yes |
+| kodim23 | 96 | ordered | 1334.1 M | 1326.4 M | -0.58% | yes |
+| kodim03 | 2 | ordered | 544.3 M | 555.7 M | +2.09% | yes |
+| kodim03 | 4 | ordered | 150.6 M | 153.5 M | +1.93% | yes |
+| kodim03 | 7 | ordered | 173.0 M | 174.9 M | +1.09% | yes |
+| kodim03 | 16 | ordered | 216.1 M | 218.0 M | +0.88% | yes |
+| kodim03 | 64 | ordered | 475.1 M | 469.4 M | -1.21% | yes |
+| kodim03 | 96 | ordered | 648.9 M | 640.2 M | -1.34% | yes |
+| kodim14 | 2 | ordered | 954.2 M | 974.7 M | +2.15% | yes |
+| kodim14 | 4 | ordered | 241.5 M | 247.4 M | +2.46% | yes |
+| kodim14 | 7 | ordered | 279.8 M | 285.7 M | +2.10% | yes |
+| kodim14 | 16 | ordered | 355.8 M | 362.4 M | +1.85% | yes |
+| kodim14 | 64 | ordered | 816.6 M | 817.2 M | +0.08% | yes |
+| kodim14 | 96 | ordered | 1124.9 M | 1119.8 M | -0.45% | yes |

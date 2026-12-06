@@ -1,0 +1,14 @@
+| image | config | base Ir | bsearch+offer2 Ir | bsearch+offer2+runs Ir | bsearch+offer2 vs base | bsearch+offer2+runs vs base | identical |
+|---|---|---|---|---|---|---|---|
+| kodim03 | oklab8 | 484.2 M | 478.7 M | 479.1 M | -1.14% | -1.05% | yes |
+| kodim03 | rgb6 | 179.2 M | 174.1 M | 174.5 M | -2.85% | -2.62% | yes |
+| kodim03 | rgb8 | 426.1 M | 417.3 M | 417.7 M | -2.06% | -1.96% | yes |
+| kodim14 | oklab8 | 796.1 M | 786.9 M | 788.3 M | -1.16% | -0.98% | yes |
+| kodim14 | rgb6 | 274.3 M | 267.9 M | 269.3 M | -2.31% | -1.80% | yes |
+| kodim14 | rgb8 | 663.3 M | 652.4 M | 653.8 M | -1.65% | -1.43% | yes |
+| kodim23 | oklab8 | 1,027.8 M | 1,014.0 M | 1,015.2 M | -1.34% | -1.22% | yes |
+| kodim23 | rgb6 | 307.8 M | 298.8 M | 300.0 M | -2.95% | -2.56% | yes |
+| kodim23 | rgb8 | 876.2 M | 854.6 M | 855.8 M | -2.47% | -2.33% | yes |
+| mosaic | oklab8 | 10,215.6 M | 9,994.0 M | 10,004.4 M | -2.17% | -2.07% | yes |
+| mosaic | rgb6 | 1,341.8 M | 1,293.6 M | 1,304.0 M | -3.59% | -2.82% | yes |
+| mosaic | rgb8 | 4,880.2 M | 4,751.7 M | 4,762.1 M | -2.63% | -2.42% | yes |

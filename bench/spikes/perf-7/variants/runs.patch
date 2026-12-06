@@ -1,0 +1,53 @@
+--- a/clustering.cpp	2026-12-06 08:46:46.506599681 +0000
++++ b/clustering.cpp	2026-12-06 08:46:46.530737650 +0000
+@@ -328,6 +328,14 @@
+         const bool binary = this->binary, weight_alpha = this->weight_alpha;
+         const int cutoff = this->cutoff;
+         AgglomerativeClustering::AgglomerativeHistogram& histogram = this->histogram;
++        // Neighbouring pixels are often the same colour: one compare then adds to its total without the lookup. The colour
++        // is in the table already, so the colours' order and totals are what the lookup gives.
++        uint32_t last_key = 0xFFFFFFFFu, last_index = 0;
++        auto add = [&](uint32_t key, uint64_t weight) __attribute__((always_inline)) {
++            if (key == last_key) {histogram.add_again(last_index, weight); return;}
++            last_index = histogram.add_inline(key, weight);
++            last_key = key;
++        };
+         while (this->position < limit) {
+             const int64_t end = std::min(limit, this->position + block * increment);
+             // Room for this block's new colours first, so the table never grows (rehashing every colour) in one go.
+@@ -337,12 +345,12 @@
+             if (binary) {
+                 for (; position < end; position += increment) {
+                     const uint8_t* pixel = image + position;
+-                    if (pixel[3] >= cutoff) {histogram.add_inline((uint32_t(pixel[ro]) << 16) | (uint32_t(pixel[1]) << 8) | uint32_t(pixel[bo]), 1u);}
++                    if (pixel[3] >= cutoff) {add((uint32_t(pixel[ro]) << 16) | (uint32_t(pixel[1]) << 8) | uint32_t(pixel[bo]), 1u);}
+                 }
+             } else if (!weight_alpha) {
+                 for (; position < end; position += increment) {
+                     const uint8_t* pixel = image + position;
+-                    histogram.add_inline((uint32_t(pixel[ro]) << 16) | (uint32_t(pixel[1]) << 8) | uint32_t(pixel[bo]), 1u);
++                    add((uint32_t(pixel[ro]) << 16) | (uint32_t(pixel[1]) << 8) | uint32_t(pixel[bo]), 1u);
+                 }
+             } else {
+                 for (; position < end; position += increment) {
+@@ -350,7 +358,7 @@
+                     const uint8_t alpha = pixel[3];
+                     if (alpha == 0) {continue;}
+                     partial = partial || alpha != 255;
+-                    histogram.add_inline((uint32_t(pixel[ro]) << 16) | (uint32_t(pixel[1]) << 8) | uint32_t(pixel[bo]), alpha);
++                    add((uint32_t(pixel[ro]) << 16) | (uint32_t(pixel[1]) << 8) | uint32_t(pixel[bo]), alpha);
+                 }
+             }
+             this->position = position;
+--- a/clustering.hpp	2026-12-06 08:46:46.506656912 +0000
++++ b/clustering.hpp	2026-12-06 08:46:46.530331108 +0000
+@@ -775,6 +775,9 @@
+         return this->insert(slot, key, tag, weight);
+     }
+ 
++    // Adds `weight` to the colour at `index` (as add returned it), skipping the lookup: for a pixel the same colour as the last.
++    __attribute__((always_inline)) void add_again(uint32_t index, uint64_t weight) {this->totals[index] += weight;}
++
+     // A colour not seen before goes at `slot`, the empty slot its probe ended on.
+     __attribute__((noinline)) uint32_t insert(uint32_t slot, uint32_t key, uint64_t tag, uint64_t weight) {
+         uint32_t index = (uint32_t) this->keys.size();
