@@ -1,0 +1,42 @@
+--- a/clustering.hpp	2026-12-06 08:46:46.506656912 +0000
++++ b/clustering.hpp	2026-12-06 08:48:29.626659417 +0000
+@@ -108,6 +108,9 @@
+     Review review = Review::idle;
+     int review_index = 0;
+     int review_first = 0;  // the candidate the review started from (for review_fraction)
++    // The first review (every colour a cluster, from the finest size) searches by halving between these indices: low
++    // passes (size 1 always holds 24 on average, or is the last resort), high is the finest still possible.
++    int review_low = -1, review_high = -1;
+     size_t review_cursor = 0;
+     size_t review_chunk = 0;
+     size_t review_occupied = 0;
+@@ -374,6 +377,12 @@
+             if (this->next_review == std::numeric_limits<size_t>::max()) {index = int(std::size(dimensions)) - 1;}
+             this->review_index = index;
+             this->review_first = index;
++            this->review_low = this->review_high = -1;
++            if (this->next_review == std::numeric_limits<size_t>::max() && index > 1) {
++                this->review_low = 0;
++                this->review_high = index;
++                this->review_index = (index + 1) / 2;
++            }
+             this->review_cursor = 0;
+             this->review_chunk = 0;
+             this->review_occupied = 0;
+@@ -381,7 +390,15 @@
+         }
+         // The finest size from the current one down whose occupied cells hold `target_occupancy` clusters on average
+         if (this->review == Review::choose) {
+-            while (this->review_index > 0) {
++            while (this->review_low >= 0 && this->review_low < this->review_high) {
++                if (!this->count_occupied(timed, deadline)) {return false;}
++                if (double(this->alive) >= target_occupancy * double(this->review_occupied)) {this->review_low = this->review_index;} else {this->review_high = this->review_index - 1;}
++                this->review_index = this->review_low == this->review_high ? this->review_low : (this->review_low + this->review_high + 1) / 2;
++                this->review_cursor = 0;
++                this->review_chunk = 0;
++                this->review_occupied = 0;
++            }
++            while (this->review_low < 0 && this->review_index > 0) {
+                 if (!this->count_occupied(timed, deadline)) {return false;}
+                 if (double(this->alive) >= target_occupancy * double(this->review_occupied)) {break;}
+                 this->review_index--;

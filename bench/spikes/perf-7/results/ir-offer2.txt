@@ -1,0 +1,14 @@
+| image | config | base Ir | offer2 Ir | offer2 vs base | identical |
+|---|---|---|---|---|---|
+| kodim03 | oklab8 | 484.2 M | 479.9 M | -0.88% | yes |
+| kodim03 | rgb6 | 179.2 M | 177.2 M | -1.10% | yes |
+| kodim03 | rgb8 | 426.1 M | 423.3 M | -0.65% | yes |
+| kodim14 | oklab8 | 796.1 M | 788.9 M | -0.92% | yes |
+| kodim14 | rgb6 | 274.3 M | 271.9 M | -0.87% | yes |
+| kodim14 | rgb8 | 663.3 M | 661.8 M | -0.22% | yes |
+| kodim23 | oklab8 | 1,027.8 M | 1,016.5 M | -1.09% | yes |
+| kodim23 | rgb6 | 307.8 M | 303.3 M | -1.46% | yes |
+| kodim23 | rgb8 | 876.2 M | 864.5 M | -1.34% | yes |
+| mosaic | oklab8 | 10,215.6 M | 9,994.0 M | -2.17% | yes |
+| mosaic | rgb6 | 1,341.8 M | 1,306.2 M | -2.65% | yes |
+| mosaic | rgb8 | 4,880.2 M | 4,770.9 M | -2.24% | yes |

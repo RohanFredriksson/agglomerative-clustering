@@ -1,0 +1,14 @@
+| image | config | base Ir | bsearch Ir | bsearch vs base | identical |
+|---|---|---|---|---|---|
+| kodim03 | oklab8 | 484.2 M | 482.9 M | -0.26% | yes |
+| kodim03 | rgb6 | 179.2 M | 176.1 M | -1.74% | yes |
+| kodim03 | rgb8 | 426.1 M | 420.1 M | -1.41% | yes |
+| kodim14 | oklab8 | 796.1 M | 794.2 M | -0.24% | yes |
+| kodim14 | rgb6 | 274.3 M | 270.3 M | -1.45% | yes |
+| kodim14 | rgb8 | 663.3 M | 653.8 M | -1.42% | yes |
+| kodim23 | oklab8 | 1,027.8 M | 1,025.3 M | -0.24% | yes |
+| kodim23 | rgb6 | 307.8 M | 303.3 M | -1.48% | yes |
+| kodim23 | rgb8 | 876.2 M | 866.4 M | -1.12% | yes |
+| mosaic | oklab8 | 10,215.6 M | 10,215.6 M | -0.00% | yes |
+| mosaic | rgb6 | 1,341.8 M | 1,329.2 M | -0.94% | yes |
+| mosaic | rgb8 | 4,880.2 M | 4,861.0 M | -0.39% | yes |

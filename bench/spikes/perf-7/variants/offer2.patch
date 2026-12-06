@@ -1,0 +1,32 @@
+--- a/clustering.hpp	2026-12-06 08:46:46.506656912 +0000
++++ b/clustering.hpp	2026-12-06 08:50:31.744684070 +0000
+@@ -456,16 +456,21 @@
+             if (cost > worst || (cost == worst && !this->is_before(id, cost, candidate, worst, list.ids[limit - 1]))) {return cost;}
+         }
+         double evicted = list.size == limit ? list.costs[limit - 1] : std::numeric_limits<double>::infinity();
+-        int i = list.size == limit ? limit - 1 : list.size++;
+-        while (i > 0) {
+-            const double above = list.costs[i - 1];
+-            if (!(cost < above || (cost == above && this->is_before(id, cost, candidate, above, list.ids[i - 1])))) {break;}
++        const int kept = list.size == limit ? limit - 1 : list.size++;
++        // The list is sorted by that order, a strict total one, so the candidate's place is the first entry it ranks
++        // before: found by halving, then the entries from there move down one.
++        int low = 0, high = kept;
++        while (low < high) {
++            const int middle = (low + high) >> 1;
++            const double above = list.costs[middle];
++            if (cost < above || (cost == above && this->is_before(id, cost, candidate, above, list.ids[middle]))) {high = middle;} else {low = middle + 1;}
++        }
++        for (int i = kept; i > low; i--) {
+             list.ids[i] = list.ids[i - 1];
+-            list.costs[i] = above;
+-            i--;
++            list.costs[i] = list.costs[i - 1];
+         }
+-        list.ids[i] = candidate;
+-        list.costs[i] = cost;
++        list.ids[low] = candidate;
++        list.costs[low] = cost;
+         return evicted;
+     }
+ 

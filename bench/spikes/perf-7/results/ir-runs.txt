@@ -1,0 +1,6 @@
+| image | config | base Ir | runs Ir | runs vs base | identical |
+|---|---|---|---|---|---|
+| kodim03 | rgb8 | 426.1 M | 426.5 M | +0.10% | yes |
+| kodim14 | rgb8 | 663.3 M | 664.7 M | +0.21% | yes |
+| kodim23 | rgb8 | 876.2 M | 877.4 M | +0.14% | yes |
+| mosaic | rgb8 | 4,880.2 M | 4,890.6 M | +0.21% | yes |
