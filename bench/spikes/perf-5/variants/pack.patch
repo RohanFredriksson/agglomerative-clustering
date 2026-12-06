@@ -1,0 +1,39 @@
+--- a/clustering.cpp	2026-12-06 07:40:10.465363133 +0000
++++ e/clustering.cpp	2026-12-06 07:48:37.979722516 +0000
+@@ -1308,6 +1308,27 @@
+                 }
+                 return scan_index[chosen];
+             };
++            // The same scan for a target inside the cube, where every squared distance is at most 3 * 255^2 < 2^24: each
++            // lane's key is distance * 128 + position (positions are under 128, since the scan is for palettes of at most
++            // 96 colours), so the smallest key is the nearest entry with ties to the smaller position, as above, in one
++            // vector minimum per group and one over the lanes.
++            auto scan_nearest_inside = [&](const int32_t* target) __attribute__((always_inline)) -> int32_t {
++                const i32x4 tr = {target[0], target[0], target[0], target[0]};
++                const i32x4 tg = {target[1], target[1], target[1], target[1]};
++                const i32x4 tb = {target[2], target[2], target[2], target[2]};
++                i32x4 best = {INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX};
++                i32x4 position = {0, 1, 2, 3};
++                for (size_t g = 0; g < groups; g++) {
++                    const i32x4 dr = scan_r[g] - tr, dg = scan_g[g] - tg, db = scan_b[g] - tb;
++                    const i32x4 key = ((dr * dr + dg * dg + db * db) << 7) | position;
++                    best = key < best ? key : best;
++                    position += 4;
++                }
++                const i32x4 swapped = __builtin_shufflevector(best, best, 2, 3, 0, 1);
++                const i32x4 pairs = best < swapped ? best : swapped;
++                const int32_t least = pairs[0] < pairs[1] ? pairs[0] : pairs[1];
++                return scan_index[size_t(least & 127)];
++            };
+             auto pick_recipe = [&](float* wanted) __attribute__((always_inline)) -> int32_t {
+                 if (!scan) {return pick(wanted);}
+                 bool outside = false;
+@@ -1331,7 +1352,7 @@
+                     wanted[c] = std::clamp(wanted[c], 0.0f, limit);
+                     target[c] = round_nonnegative(wanted[c]);
+                 }
+-                return scan_nearest(target);
++                return scan_nearest_inside(target);
+             };
+             // A recipe of many steps over a large palette can take tens of microseconds, so the clock is also read after
+             // every 64 recipes built.

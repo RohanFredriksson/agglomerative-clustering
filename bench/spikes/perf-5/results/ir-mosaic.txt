@@ -1,0 +1,5 @@
+| image | config | base Ir | crc8+radix+r11 Ir | crc8+radix+r11 vs base | identical |
+|---|---|---|---|---|---|
+| mosaic | oklab8 | 10,391.8 M | 10,215.6 M | -1.70% | yes |
+| mosaic | rgb6 | 1,373.7 M | 1,341.8 M | -2.33% | yes |
+| mosaic | rgb8 | 5,058.6 M | 4,880.2 M | -3.53% | yes |

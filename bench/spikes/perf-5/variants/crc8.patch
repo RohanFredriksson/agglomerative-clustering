@@ -1,0 +1,39 @@
+--- a/clustering.cpp	2026-12-06 07:40:10.465363133 +0000
++++ b/clustering.cpp	2026-12-06 07:40:10.492649287 +0000
+@@ -92,20 +92,32 @@
+ // CRC-32 of bytes [from, to) of a clustering, continuing from `crc` (start at 0xFFFFFFFF, finish by inverting), with the
+ // checksum's own 4 bytes read as zeros.
+ uint32_t clustering_crc_update(uint32_t crc, const uint8_t* data, size_t from, size_t to) {
+-    static uint32_t table[256];
++    // Eight tables, so the bulk goes 8 bytes at a time (as crc32 in shared.js does); table[0] is the bytewise table.
++    static uint32_t table[8][256];
+     static bool ready = false;
+     if (!ready) {
+         for (uint32_t n = 0; n < 256; n++) {
+             uint32_t c = n;
+             for (int b = 0; b < 8; b++) {c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;}
+-            table[n] = c;
++            table[0][n] = c;
++        }
++        for (uint32_t n = 0; n < 256; n++) {
++            for (int t = 1; t < 8; t++) {table[t][n] = (table[t - 1][n] >> 8) ^ table[0][table[t - 1][n] & 0xFF];}
+         }
+         ready = true;
+     }
+-    for (size_t i = from; i < to; i++) {
++    // The checksum field lies in the first 24 bytes, which go byte by byte, reading it as zeros.
++    size_t i = from;
++    for (; i < to && i < 24; i++) {
+         const uint8_t byte = i >= clustering_checksum && i < clustering_checksum + 4 ? 0 : data[i];
+-        crc = table[(crc ^ byte) & 0xFF] ^ (crc >> 8);
++        crc = table[0][(crc ^ byte) & 0xFF] ^ (crc >> 8);
++    }
++    for (; i + 8 <= to; i += 8) {
++        const uint32_t a = crc ^ (uint32_t(data[i]) | uint32_t(data[i + 1]) << 8 | uint32_t(data[i + 2]) << 16 | uint32_t(data[i + 3]) << 24);
++        crc = table[7][a & 0xFF] ^ table[6][(a >> 8) & 0xFF] ^ table[5][(a >> 16) & 0xFF] ^ table[4][a >> 24]
++            ^ table[3][data[i + 4]] ^ table[2][data[i + 5]] ^ table[1][data[i + 6]] ^ table[0][data[i + 7]];
+     }
++    for (; i < to; i++) {crc = table[0][(crc ^ data[i]) & 0xFF] ^ (crc >> 8);}
+     return crc;
+ }
+ uint32_t clustering_crc(const uint8_t* data, size_t length) {

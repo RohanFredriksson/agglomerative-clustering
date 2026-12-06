@@ -1,0 +1,68 @@
+--- a/clustering.hpp	2026-12-06 07:40:10.465424719 +0000
++++ d/clustering.hpp	2026-12-06 07:42:53.280838452 +0000
+@@ -139,6 +139,8 @@
+     // below the bound; `search` uses it in place of one pixel for the lightest possible partner.
+     static constexpr uint32_t small = 4096;
+     std::vector<uint32_t> small_counts = std::vector<uint32_t>(small, 0u);
++    // Whether any cluster's count has passed 2^31 (see counts_f32).
++    bool large_counts = false;
+     uint32_t min_count = 1;
+ 
+     static uint64_t get_distance(const std::array<uint16_t, 3>& a, const std::array<uint16_t, 3>& b) {
+@@ -287,6 +289,7 @@
+         this->cache_of.push_back(none);
+         this->expensive.push_back(false);
+         if (count < small) {this->small_counts[count]++;}
++        if (count > uint32_t(std::numeric_limits<int32_t>::max())) {this->large_counts = true;}
+         this->link(id);
+         this->alive++;
+         return id;
+@@ -296,7 +299,12 @@
+ 
+     // The exact bounds of a bucket's live lanes (what link builds up one cluster at a time). Dead lanes sit at
+     // far_away in every coordinate, so they never lower a minimum; masking them out of the maxima and the counts.
+-    static Bounds exact_bounds(const std::vector<Chunk>& chunks) {
++    // Counts to floats: unsigned conversion has no single instruction on x86 (native or in V8), signed has, and gives the
++    // same values below 2^31. Counts reach that only on huge partly transparent images (`large_counts`).
++    static f32x4 counts_f32(const u32x4& count, bool large) {
++        return large ? __builtin_convertvector(count, f32x4) : __builtin_convertvector((i32x4) count, f32x4);
++    }
++    static Bounds exact_bounds(const std::vector<Chunk>& chunks, bool large) {
+         const f32x4 big = {far_away, far_away, far_away, far_away};
+         const f32x4 zero = {0.0f, 0.0f, 0.0f, 0.0f};
+         f32x4 lx = big, ly = big, lz = big, hx = zero, hy = zero, hz = zero, lightest = big;
+@@ -311,7 +319,7 @@
+             hx = hx > x ? hx : x;
+             hy = hy > y ? hy : y;
+             hz = hz > z ? hz : z;
+-            const f32x4 count = (f32x4) (((i32x4) __builtin_convertvector(chunk.count, f32x4) & live) | ((i32x4) big & ~live));
++            const f32x4 count = (f32x4) (((i32x4) counts_f32(chunk.count, large) & live) | ((i32x4) big & ~live));
+             lightest = lightest < count ? lightest : count;
+         }
+         auto smallest = [](f32x4 v) {const f32x4 w = __builtin_shufflevector(v, v, 2, 3, 0, 1); const f32x4 m = v < w ? v : w; return m[0] < m[1] ? m[0] : m[1];};
+@@ -349,7 +357,7 @@
+             Bounds& bounds = this->bucket_bounds[cluster.bucket];
+             const float x = float(cluster.coords[0]), y = float(cluster.coords[1]), z = float(cluster.coords[2]);
+             if (x == bounds.low[0] || y == bounds.low[1] || z == bounds.low[2] || x == bounds.high[0] || y == bounds.high[1] || z == bounds.high[2] || float(cluster.count) == bounds.high[3]) {
+-                bounds = exact_bounds(bucket.chunks);
++                bounds = exact_bounds(bucket.chunks, this->large_counts);
+             }
+         }
+         cluster.bucket = none;
+@@ -518,6 +526,7 @@
+         }
+ 
+         // Called for every cell of every ring, so force it inline: as a call it costs about as much as the scan.
++        const bool large = this->large_counts;
+         auto scan = [&](int32_t x, int32_t y, int32_t z) __attribute__((always_inline)) {
+             int32_t bucket = this->cells[(x * this->dimension + y) * this->dimension + z];
+             if (bucket == none) {return;}
+@@ -541,7 +550,7 @@
+                 // and the weight uses the same operations as get_weight, so these match the scalar costs bit for bit.
+                 f64x4 ex = __builtin_convertvector(dx, f64x4), ey = __builtin_convertvector(dy, f64x4), ez = __builtin_convertvector(dz, f64x4);
+                 f64x4 distance = ex * ex + ey * ey + ez * ez;
+-                f64x4 counts = __builtin_convertvector(chunk.count, f64x4);
++                f64x4 counts = large ? __builtin_convertvector(chunk.count, f64x4) : __builtin_convertvector((i32x4) chunk.count, f64x4);
+                 f64x4 cost = own_count * counts / (own_count + counts) * distance;
+                 f64x4 bound_vector = {bound, bound, bound, bound};
+                 i64x4 cheap = cost <= bound_vector;

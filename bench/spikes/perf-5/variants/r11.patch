@@ -1,0 +1,11 @@
+--- b/clustering.cpp	2026-12-06 07:40:47.542696416 +0000
++++ c/clustering.cpp	2026-12-06 07:41:25.852472154 +0000
+@@ -263,7 +263,7 @@
+     // The sort's place: the digit's shift, whether it is counting (0) or scattering (1), the merge it has reached,
+     // and the digit counts (turned into offsets before scattering).
+ #ifndef RADIX_BITS
+-#define RADIX_BITS 8
++#define RADIX_BITS 11
+ #endif
+     static constexpr int radix_bits = RADIX_BITS, radix_size = 1 << RADIX_BITS;
+     int radix_shift = 0, radix_phase = 0;

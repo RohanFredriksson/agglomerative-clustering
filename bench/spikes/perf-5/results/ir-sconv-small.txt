@@ -1,0 +1,11 @@
+| image | config | base Ir | sconv Ir | crc8+radix+r11+sconv Ir | sconv vs base | crc8+radix+r11+sconv vs base | identical |
+|---|---|---|---|---|---|---|---|
+| kodim03 | oklab8 | 502.3 M | 502.3 M | 484.2 M | +0.01% | -3.59% | yes |
+| kodim03 | rgb6 | 184.9 M | 184.9 M | 179.2 M | -0.03% | -3.12% | yes |
+| kodim03 | rgb8 | 444.4 M | 444.6 M | 426.2 M | +0.03% | -4.10% | yes |
+| kodim14 | oklab8 | 824.8 M | 824.8 M | 796.1 M | -0.00% | -3.48% | yes |
+| kodim14 | rgb6 | 283.4 M | 283.3 M | 274.2 M | -0.04% | -3.27% | yes |
+| kodim14 | rgb8 | 692.5 M | 692.6 M | 663.4 M | +0.02% | -4.20% | yes |
+| kodim23 | oklab8 | 1,067.8 M | 1,067.6 M | 1,027.6 M | -0.01% | -3.76% | yes |
+| kodim23 | rgb6 | 318.4 M | 318.3 M | 307.7 M | -0.04% | -3.36% | yes |
+| kodim23 | rgb8 | 916.9 M | 916.9 M | 876.3 M | +0.01% | -4.43% | yes |

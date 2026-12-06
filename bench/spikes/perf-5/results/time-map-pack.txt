@@ -1,0 +1,19 @@
+mode map runs 11; load before 0.75/0.74/0.56
+image	config	base ms	pack ms	pack change	identical
+kodim23	ordered	61	56	-8.0%	yes
+kodim23	ordered:indices	60	55	-8.7%	yes
+kodim23	fs	26	26	-0.2%	yes
+kodim23	none	7	6	-3.3%	yes
+kodim03	ordered	32	30	-5.3%	yes
+kodim03	ordered:indices	31	29	-6.1%	yes
+kodim03	fs	24	24	-1.7%	yes
+kodim03	none	3	3	1.4%	yes
+kodim14	ordered	54	50	-7.8%	yes
+kodim14	ordered:indices	53	48	-7.9%	yes
+kodim14	fs	26	26	-0.8%	yes
+kodim14	none	5	5	0.5%	yes
+mosaic	ordered	734	662	-9.8%	yes
+mosaic	ordered:indices	695	650	-6.4%	yes
+mosaic	fs	620	610	-1.7%	yes
+mosaic	none	128	128	0.1%	yes
+load after 1.01/0.83/0.60; outputs that differ: 0

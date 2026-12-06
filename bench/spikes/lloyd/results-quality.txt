@@ -1,0 +1,63 @@
+MSE ratio: geometric mean over images of MSE / Ward cut MSE (below 1 is better). Worst: the image where it gained least.
+Wins: images where the row beats Ward cut / beats refined (detail 64) on MSE. ms: median per image (3 runs for ours).
+
+kodak, k = 16
+| palette | PSNR dB | ΔE2000 | MSE ratio | worst | beats Ward | beats refined | ms |
+|---|---|---|---|---|---|---|---|
+| Ward cut | 29.98 | 4.312 | 1.0000 | 1.0000 | 0/24 | 0/24 | 0.0 |
+| refined, detail 16 | 30.13 | 4.244 | 0.9660 | 0.9800 | 24/24 | 0/24 | 0.2 |
+| refined, detail 64 | 30.18 | 4.221 | 0.9554 | 0.9676 | 24/24 | 0/24 | 0.9 |
+| refined, every colour | 30.19 | 4.218 | 0.9524 | 0.9673 | 24/24 | 23/24 | 31.3 |
+| image-q wuquant | 29.84 | 4.471 | 1.0319 | 1.1177 | 4/24 | 0/24 | 498.8 |
+| libimagequant | 29.74 | 4.388 | 1.0568 | 1.3160 | 5/24 | 0/24 | 72.2 |
+
+kodak, k = 64
+| palette | PSNR dB | ΔE2000 | MSE ratio | worst | beats Ward | beats refined | ms |
+|---|---|---|---|---|---|---|---|
+| Ward cut | 35.72 | 2.557 | 1.0000 | 1.0000 | 0/24 | 0/24 | 0.1 |
+| refined, detail 16 | 35.83 | 2.534 | 0.9757 | 0.9853 | 24/24 | 0/24 | 2.0 |
+| refined, detail 64 | 35.87 | 2.524 | 0.9656 | 0.9767 | 24/24 | 0/24 | 8.8 |
+| refined, every colour | 35.89 | 2.520 | 0.9620 | 0.9741 | 24/24 | 24/24 | 71.4 |
+| image-q wuquant | 35.51 | 2.608 | 1.0496 | 1.0913 | 0/24 | 0/24 | 598.1 |
+| libimagequant | 35.39 | 2.578 | 1.0790 | 1.1511 | 0/24 | 0/24 | 87.8 |
+
+kodak, k = 256
+| palette | PSNR dB | ΔE2000 | MSE ratio | worst | beats Ward | beats refined | ms |
+|---|---|---|---|---|---|---|---|
+| Ward cut | 40.49 | 1.675 | 1.0000 | 1.0000 | 0/24 | 0/24 | 0.1 |
+| refined, detail 16 | 40.59 | 1.658 | 0.9770 | 0.9830 | 24/24 | 0/24 | 24.0 |
+| refined, detail 64 | 40.64 | 1.650 | 0.9659 | 0.9755 | 24/24 | 0/24 | 103.4 |
+| refined, every colour | 40.65 | 1.649 | 0.9641 | 0.9753 | 24/24 | 22/24 | 223.1 |
+| image-q wuquant | 40.05 | 1.733 | 1.1066 | 1.3915 | 0/24 | 0/24 | 894.5 |
+| libimagequant | 39.99 | 1.648 | 1.1224 | 1.2218 | 0/24 | 0/24 | 108.8 |
+
+synthetic, k = 16
+| palette | PSNR dB | ΔE2000 | MSE ratio | worst | beats Ward | beats refined | ms |
+|---|---|---|---|---|---|---|---|
+| Ward cut | 24.13 | 8.513 | 1.0000 | 1.0000 | 0/5 | 0/5 | 0.4 |
+| refined, detail 16 | 24.21 | 8.451 | 0.9807 | 1.0000 | 4/5 | 0/5 | 1.5 |
+| refined, detail 64 | 24.26 | 8.367 | 0.9710 | 0.9950 | 5/5 | 0/5 | 2.1 |
+| refined, every colour | 24.27 | 8.362 | 0.9682 | 0.9950 | 5/5 | 4/5 | 155.4 |
+| image-q wuquant | 23.88 | 8.501 | 1.0598 | 1.1969 | 1/5 | 1/5 | 498.7 |
+| libimagequant | 23.62 | 8.195 | 1.1232 | 1.3477 | 0/5 | 0/5 | 194.4 |
+
+synthetic, k = 64
+| palette | PSNR dB | ΔE2000 | MSE ratio | worst | beats Ward | beats refined | ms |
+|---|---|---|---|---|---|---|---|
+| Ward cut | 30.05 | 4.908 | 1.0000 | 1.0000 | 0/5 | 0/5 | 0.6 |
+| refined, detail 16 | 30.16 | 4.865 | 0.9750 | 1.0010 | 4/5 | 0/5 | 3.8 |
+| refined, detail 64 | 30.22 | 4.831 | 0.9617 | 0.9900 | 5/5 | 0/5 | 10.0 |
+| refined, every colour | 30.24 | 4.818 | 0.9567 | 0.9843 | 5/5 | 4/5 | 455.7 |
+| image-q wuquant | 29.66 | 4.864 | 1.0936 | 1.7097 | 3/5 | 3/5 | 547.8 |
+| libimagequant | 29.06 | 4.771 | 1.2546 | 1.3294 | 0/5 | 0/5 | 196.7 |
+
+synthetic, k = 256
+| palette | PSNR dB | ΔE2000 | MSE ratio | worst | beats Ward | beats refined | ms |
+|---|---|---|---|---|---|---|---|
+| Ward cut | 36.19 | 2.841 | 1.0000 | 1.0000 | 0/5 | 0/5 | 0.7 |
+| refined, detail 16 | 36.28 | 2.808 | 0.9785 | 1.0004 | 4/5 | 0/5 | 27.6 |
+| refined, detail 64 | 36.34 | 2.794 | 0.9662 | 0.9930 | 5/5 | 0/5 | 105.9 |
+| refined, every colour | 36.37 | 2.784 | 0.9595 | 0.9764 | 5/5 | 4/5 | 1026.4 |
+| image-q wuquant | 34.23 | 2.922 | 1.5698 | 8.0483 | 1/5 | 1/5 | 867.4 |
+| libimagequant | 35.12 | 2.750 | 1.2794 | 1.4544 | 0/5 | 0/5 | 229.4 |
+

@@ -9,3 +9,6 @@ bench/results/
 
 # Native builds and fuzz corpora (scripts/native.sh)
 build/
+
+# Lloyd spike pictures (bench/spikes/lloyd/pictures.mjs regenerates them)
+bench/spikes/lloyd/pictures/

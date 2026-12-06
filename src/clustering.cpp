@@ -92,20 +92,32 @@ uint32_t read_u32(const uint8_t* at) {
 // CRC-32 of bytes [from, to) of a clustering, continuing from `crc` (start at 0xFFFFFFFF, finish by inverting), with the
 // checksum's own 4 bytes read as zeros.
 uint32_t clustering_crc_update(uint32_t crc, const uint8_t* data, size_t from, size_t to) {
-    static uint32_t table[256];
+    // Eight tables, so the bulk goes 8 bytes at a time (as crc32 in shared.js does); table[0] is the bytewise table.
+    static uint32_t table[8][256];
     static bool ready = false;
     if (!ready) {
         for (uint32_t n = 0; n < 256; n++) {
             uint32_t c = n;
             for (int b = 0; b < 8; b++) {c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;}
-            table[n] = c;
+            table[0][n] = c;
+        }
+        for (uint32_t n = 0; n < 256; n++) {
+            for (int t = 1; t < 8; t++) {table[t][n] = (table[t - 1][n] >> 8) ^ table[0][table[t - 1][n] & 0xFF];}
         }
         ready = true;
     }
-    for (size_t i = from; i < to; i++) {
+    // The checksum field lies in the first 24 bytes, which go byte by byte, reading it as zeros.
+    size_t i = from;
+    for (; i < to && i < 24; i++) {
         const uint8_t byte = i >= clustering_checksum && i < clustering_checksum + 4 ? 0 : data[i];
-        crc = table[(crc ^ byte) & 0xFF] ^ (crc >> 8);
+        crc = table[0][(crc ^ byte) & 0xFF] ^ (crc >> 8);
     }
+    for (; i + 8 <= to; i += 8) {
+        const uint32_t a = crc ^ (uint32_t(data[i]) | uint32_t(data[i + 1]) << 8 | uint32_t(data[i + 2]) << 16 | uint32_t(data[i + 3]) << 24);
+        crc = table[7][a & 0xFF] ^ table[6][(a >> 8) & 0xFF] ^ table[5][(a >> 16) & 0xFF] ^ table[4][a >> 24]
+            ^ table[3][data[i + 4]] ^ table[2][data[i + 5]] ^ table[1][data[i + 6]] ^ table[0][data[i + 7]];
+    }
+    for (; i < to; i++) {crc = table[0][(crc ^ data[i]) & 0xFF] ^ (crc >> 8);}
     return crc;
 }
 uint32_t clustering_crc(const uint8_t* data, size_t length) {
@@ -260,8 +272,13 @@ private:
     Writing writing = Writing::colors;
     std::vector<Rgb> rgb;
     std::vector<Merge> sorted;
-    size_t sort_width = 1, sort_left = 0, sort_i = 0, sort_j = 0, sort_k = 0;
-    bool sort_active = false;
+    // The sort's place: the digit's shift, whether it is counting (0) or scattering (1), the merge it has reached,
+    // and the digit counts (turned into offsets before scattering).
+    // 11-bit digits (6 passes at most) measured faster than 8-bit ones (bench/spikes/perf-5).
+    static constexpr int radix_bits = 11, radix_size = 1 << radix_bits;
+    int radix_shift = 0, radix_phase = 0;
+    size_t radix_cursor = 0;
+    std::vector<size_t> radix_counts;
     std::vector<uint32_t> index;
     uint32_t crc = 0xFFFFFFFFu;
     size_t crc_cursor = 0;
@@ -288,9 +305,9 @@ private:
             case Writing::colors: return 0.2 * part(this->cursor, this->grid ? size_t(this->grid->capacity()) : 0);
             case Writing::sort: {
                 if (this->sorted.size() < total) {return 0.2 + 0.05 * part(this->sorted.size(), total);}
-                // Widths are powers of two: the passes are ceil(log2(total)), and log2(width) of them are done.
-                const double passes = double(64 - __builtin_clzll(uint64_t(std::max<size_t>(total, 2)) - 1));
-                const double done = double(__builtin_ctzll(uint64_t(this->sort_width))) + part(this->sort_active ? this->sort_k : this->sort_left, total);
+                // Each digit is a counting pass and a scattering pass over every merge.
+                const double passes = double((64 + radix_bits - 1) / radix_bits);
+                const double done = double(this->radix_shift / radix_bits) + 0.5 * (this->radix_phase + part(this->radix_cursor, total));
                 return 0.25 + 0.35 * std::min(1.0, done / passes);
             }
             case Writing::records: return 0.6 + 0.3 * part(this->cursor, total);
@@ -552,12 +569,11 @@ private:
             this->writing = Writing::sort;
         }
 
-        // Merged ids increase in chain order, so breaking height ties by them keeps chain order, as a stable sort would.
-        // The order is total (merged ids are unique), so any sort gives these bytes. A plain bottom-up merge sort, not
-        // std::sort: its unrolled instantiation for Merge was 16 KB of WebAssembly, an eighth of the module. It keeps
-        // its place within a merge of two runs, since the last merges are as long as the whole list.
+        // Merged ids increase in chain order (the order of `merges`), so a stable sort by height alone breaks ties by
+        // them. A least-significant-digit radix sort on the height's bits, which order as the heights do since heights
+        // are never negative; a digit that is the same in every merge is skipped. Not std::sort (its instantiation for
+        // Merge was 16 KB of WebAssembly), and resumable like every stage: it stops between blocks of merges.
         if (this->writing == Writing::sort) {
-            auto before = [](const Merge& x, const Merge& y) {return x.height < y.height || (x.height == y.height && x.merged < y.merged);};
             std::vector<Merge>& a = this->merges;
             std::vector<Merge>& b = this->sorted;
             const size_t n = a.size();
@@ -566,33 +582,42 @@ private:
                 b.resize(std::min(n, b.size() + block * 16));
                 if (timed && b.size() < n && emscripten_get_now() >= deadline) {return false;}
             }
-            size_t done = 0;
-            while (this->sort_width < n) {
-                const size_t width = this->sort_width;
-                while (this->sort_left < n) {
-                    const size_t middle = std::min(this->sort_left + width, n), right = std::min(this->sort_left + 2 * width, n);
-                    if (!this->sort_active) {
-                        this->sort_i = this->sort_left;
-                        this->sort_j = middle;
-                        this->sort_k = this->sort_left;
-                        this->sort_active = true;
+            auto digit = [](const Merge& m, int shift) {
+                uint64_t bits;
+                std::memcpy(&bits, &m.height, 8);
+                return size_t((bits >> shift) & uint64_t(radix_size - 1));
+            };
+            while (n > 1 && this->radix_shift < 64) {
+                const int shift = this->radix_shift;
+                size_t& cursor = this->radix_cursor;
+                std::vector<size_t>& counts = this->radix_counts;
+                if (this->radix_phase == 0) {
+                    if (cursor == 0) {counts.assign(size_t(radix_size) + 1, 0);}
+                    while (cursor < n) {
+                        const size_t end = std::min(n, cursor + block);
+                        for (; cursor < end; cursor++) {counts[digit(a[cursor], shift) + 1]++;}
+                        if (timed && cursor < n && emscripten_get_now() >= deadline) {return false;}
                     }
-                    size_t& i = this->sort_i;
-                    size_t& j = this->sort_j;
-                    size_t& k = this->sort_k;
-                    while (k < right) {
-                        // The left run's element first unless the right one is strictly before it.
-                        if (i < middle && (j >= right || !before(a[j], a[i]))) {b[k++] = a[i++];} else {b[k++] = a[j++];}
-                        if (++done % block == 0 && timed && k < right && emscripten_get_now() >= deadline) {return false;}
+                    cursor = 0;
+                    if (counts[digit(a[0], shift) + 1] == n) {
+                        this->radix_shift += radix_bits;
+                        continue;
                     }
-                    this->sort_active = false;
-                    this->sort_left += 2 * width;
+                    for (int c = 0; c < radix_size; c++) {counts[c + 1] += counts[c];}
+                    this->radix_phase = 1;
                 }
+                while (cursor < n) {
+                    const size_t end = std::min(n, cursor + block);
+                    for (; cursor < end; cursor++) {b[counts[digit(a[cursor], shift)]++] = a[cursor];}
+                    if (timed && cursor < n && emscripten_get_now() >= deadline) {return false;}
+                }
+                cursor = 0;
                 a.swap(b);
-                this->sort_width *= 2;
-                this->sort_left = 0;
-                if (timed && this->sort_width < n && emscripten_get_now() >= deadline) {return false;}
+                this->radix_phase = 0;
+                this->radix_shift += radix_bits;
+                if (timed && this->radix_shift < 64 && emscripten_get_now() >= deadline) {return false;}
             }
+            this->radix_counts = {};
             this->sorted = {};
             this->index = std::vector<uint32_t>(size_t(grid.capacity()), 0u);
             // The error that grouping discarded, in the same units as the costs.
@@ -1308,6 +1333,27 @@ public:
                 }
                 return scan_index[chosen];
             };
+            // The same scan for a target inside the cube, where every squared distance is at most 3 * 255^2 < 2^24: each
+            // lane's key is distance * 128 + position (positions are under 128, since the scan is for palettes of at most
+            // 96 colours), so the smallest key is the nearest entry with ties to the smaller position, as above, in one
+            // vector minimum per group and one over the lanes.
+            auto scan_nearest_inside = [&](const int32_t* target) __attribute__((always_inline)) -> int32_t {
+                const i32x4 tr = {target[0], target[0], target[0], target[0]};
+                const i32x4 tg = {target[1], target[1], target[1], target[1]};
+                const i32x4 tb = {target[2], target[2], target[2], target[2]};
+                i32x4 best = {INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX};
+                i32x4 position = {0, 1, 2, 3};
+                for (size_t g = 0; g < groups; g++) {
+                    const i32x4 dr = scan_r[g] - tr, dg = scan_g[g] - tg, db = scan_b[g] - tb;
+                    const i32x4 key = ((dr * dr + dg * dg + db * db) << 7) | position;
+                    best = key < best ? key : best;
+                    position += 4;
+                }
+                const i32x4 swapped = __builtin_shufflevector(best, best, 2, 3, 0, 1);
+                const i32x4 pairs = best < swapped ? best : swapped;
+                const int32_t least = pairs[0] < pairs[1] ? pairs[0] : pairs[1];
+                return scan_index[size_t(least & 127)];
+            };
             auto pick_recipe = [&](float* wanted) __attribute__((always_inline)) -> int32_t {
                 if (!scan) {return pick(wanted);}
                 bool outside = false;
@@ -1331,7 +1377,7 @@ public:
                     wanted[c] = std::clamp(wanted[c], 0.0f, limit);
                     target[c] = round_nonnegative(wanted[c]);
                 }
-                return scan_nearest(target);
+                return scan_nearest_inside(target);
             };
             // A recipe of many steps over a large palette can take tens of microseconds, so the clock is also read after
             // every 64 recipes built.
