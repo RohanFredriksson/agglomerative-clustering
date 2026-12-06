@@ -52,3 +52,5 @@ Against that, the recipe costs every user who wants the better palette under 40 
 - `refinePalette` (RGB, tagged) goes into the guides if the answer is recipe, tested in `test/recipes.test.js`, and the nested trees go under ROADMAP "Considered" with their numbers.
 
 The maintainer decides.
+
+**Decision (2026-12-06): wait.** The maintainer couldn't see the difference in the pictures. Both reviewers said recipe now, build only if the gain proves visible (`scope-steward`: the charter's "palettes nest" and test 4's "worth that cost on its own" aren't met by a gain no one has seen; `user-advocate`: a guide section must be findable to be worth it, and the biggest trap is reading the cut's weights or `mse` as the refined palette's). Recorded under ROADMAP "Later, if asked for" (refining a cut) and "Considered" (a better tree, so refined palettes still nest).
