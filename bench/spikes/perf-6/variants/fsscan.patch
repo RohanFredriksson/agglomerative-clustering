@@ -1,0 +1,158 @@
+--- a/clustering.cpp	2026-12-06 08:16:40.637172088 +0000
++++ b/clustering.cpp	2026-12-06 08:17:01.069596575 +0000
+@@ -1008,6 +1008,34 @@
+         // way as the lookups.
+         this->match_keys.assign(color_space == ColorSpace::rgb ? 0 : size_t(1) << memo_bits, std::numeric_limits<uint32_t>::max());
+         this->match_values.resize(this->match_keys.size());
++        // Floyd-Steinberg and Atkinson look up each target in the memo, and on a miss in this scan when it applies.
++        // For ordered dithering, a recipe's targets are new colours step after step, so the lookup memo rarely saves a search for them. For
++        // RGB palettes up to 96 colours a step compares the target with every colour, four at a time: squared 8-bit
++        // RGB distances fit in 32 bits, so this is exact. The colours are laid out in packed-key order, four to a
++        // group, so keeping only strictly nearer colours in each lane, then the nearest across lanes with ties to the
++        // earlier position, gives ties to the smaller key, as the index does. Larger palettes and OKLab use `pick`.
++        // The limit was measured on video frames (bench/spikes/recipe-reuse/sizes.mjs): the scan is 7-21% faster
++        // than the index from 65 to 96 colours, about even at 128 and slower above (30% at 255).
++        this->scan = color_space == ColorSpace::rgb && this->points.size() <= 96;
++        this->groups = this->scan ? (this->points.size() + 3) / 4 : 0;
++        this->scan_r.resize(this->groups);
++        this->scan_g.resize(this->groups);
++        this->scan_b.resize(this->groups);
++        this->scan_index.assign(this->groups * 4, 0);
++        if (this->scan) {
++            std::vector<int32_t> order(this->points.size());
++            for (size_t i = 0; i < order.size(); i++) {order[i] = int32_t(i);}
++            AgglomerativeClustering::insertion_sort(order.data(), order.size(), [&](int32_t a, int32_t b) {return this->keys[size_t(a)] < this->keys[size_t(b)];});
++            for (size_t i = 0; i < this->groups * 4; i++) {
++                // Unused lanes repeat the last colour: never strictly nearer than it, and later in order, so never chosen.
++                const int32_t source = order[std::min(i, order.size() - 1)];
++                this->scan_r[i / 4][i % 4] = this->points[size_t(source)][0];
++                this->scan_g[i / 4][i % 4] = this->points[size_t(source)][1];
++                this->scan_b[i / 4][i % 4] = this->points[size_t(source)][2];
++                this->scan_index[i] = source;
++            }
++        }
++
+ 
+         if (dither_method == 2) {
+             this->method = Method::ordered;
+@@ -1066,32 +1094,6 @@
+                 const uint32_t luma = color_space == ColorSpace::rgb ? 299u * point[0] + 587u * point[1] + 114u * point[2] : point[0];
+                 this->brightness[i] = uint64_t(luma) << 32 | this->keys[i];
+             }
+-            // A recipe's targets are new colours step after step, so the lookup memo rarely saves a search for them. For
+-            // RGB palettes up to 96 colours a step compares the target with every colour, four at a time: squared 8-bit
+-            // RGB distances fit in 32 bits, so this is exact. The colours are laid out in packed-key order, four to a
+-            // group, so keeping only strictly nearer colours in each lane, then the nearest across lanes with ties to the
+-            // earlier position, gives ties to the smaller key, as the index does. Larger palettes and OKLab use `pick`.
+-            // The limit was measured on video frames (bench/spikes/recipe-reuse/sizes.mjs): the scan is 7-21% faster
+-            // than the index from 65 to 96 colours, about even at 128 and slower above (30% at 255).
+-            this->scan = color_space == ColorSpace::rgb && this->points.size() <= 96;
+-            this->groups = this->scan ? (this->points.size() + 3) / 4 : 0;
+-            this->scan_r.resize(this->groups);
+-            this->scan_g.resize(this->groups);
+-            this->scan_b.resize(this->groups);
+-            this->scan_index.assign(this->groups * 4, 0);
+-            if (this->scan) {
+-                std::vector<int32_t> order(this->points.size());
+-                for (size_t i = 0; i < order.size(); i++) {order[i] = int32_t(i);}
+-                AgglomerativeClustering::insertion_sort(order.data(), order.size(), [&](int32_t a, int32_t b) {return this->keys[size_t(a)] < this->keys[size_t(b)];});
+-                for (size_t i = 0; i < this->groups * 4; i++) {
+-                    // Unused lanes repeat the last colour: never strictly nearer than it, and later in order, so never chosen.
+-                    const int32_t source = order[std::min(i, order.size() - 1)];
+-                    this->scan_r[i / 4][i % 4] = this->points[size_t(source)][0];
+-                    this->scan_g[i / 4][i % 4] = this->points[size_t(source)][1];
+-                    this->scan_b[i / 4][i % 4] = this->points[size_t(source)][2];
+-                    this->scan_index[i] = source;
+-                }
+-            }
+         } else if (dither_method == 1) {
+             // Atkinson: three rows of error, with two pixels of padding on each side so no neighbour needs a check.
+             this->method = Method::atkinson;
+@@ -1146,12 +1148,45 @@
+         // Without dithering nothing but the output reads the memo, so it holds palette indices (one fewer step per pixel); with it,
+         // distinct-colour indices. A colour maps to the same entry either way, so the output is unchanged.
+         const bool direct = this->method == Method::plain;
++        const bool scan = this->scan;
++        const size_t groups = this->groups;
++        const i32x4* const scan_r = this->scan_r.data();
++        const i32x4* const scan_g = this->scan_g.data();
++        const i32x4* const scan_b = this->scan_b.data();
++        const int32_t* const scan_index = this->scan_index.data();
++        // The palette scan (see the constructor) for a target inside the cube, where every squared distance is at most 3 * 255^2 < 2^24: each
++        // lane's key is distance * 128 + position (positions are under 128, since the scan is for palettes of at most
++        // 96 colours), so the smallest key is the nearest entry with ties to the smaller position, as the index does, in one
++        // vector minimum per group and one over the lanes.
++        auto scan_nearest_inside = [&](const int32_t* target) __attribute__((always_inline)) -> int32_t {
++            const i32x4 tr = {target[0], target[0], target[0], target[0]};
++            const i32x4 tg = {target[1], target[1], target[1], target[1]};
++            const i32x4 tb = {target[2], target[2], target[2], target[2]};
++            i32x4 best = {INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX};
++            i32x4 position = {0, 1, 2, 3};
++            for (size_t g = 0; g < groups; g++) {
++                const i32x4 dr = scan_r[g] - tr, dg = scan_g[g] - tg, db = scan_b[g] - tb;
++                const i32x4 key = ((dr * dr + dg * dg + db * db) << 7) | position;
++                best = key < best ? key : best;
++                position += 4;
++            }
++            const i32x4 swapped = __builtin_shufflevector(best, best, 2, 3, 0, 1);
++            const i32x4 pairs = best < swapped ? best : swapped;
++            const int32_t least = pairs[0] < pairs[1] ? pairs[0] : pairs[1];
++            return scan_index[size_t(least & 127)];
++        };
+         auto nearest_index = [&](uint8_t r, uint8_t g, uint8_t b) {
+             uint32_t key = (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+             uint32_t slot = (key * 0x9E3779B1u) >> (32 - memo_bits);
+             if (memo_keys[slot] != key) {
+                 memo_keys[slot] = key;
+-                const int32_t u = lookup(space.match(r, g, b));
++                int32_t u;
++                if (scan) {
++                    const int32_t target[3] = {r, g, b};
++                    u = scan_nearest_inside(target);
++                } else {
++                    u = lookup(space.match(r, g, b));
++                }
+                 memo_values[slot] = direct ? palette_index(u) : u;
+             }
+             return memo_values[slot];
+@@ -1298,12 +1333,6 @@
+             uint32_t* const recipe_keys = this->recipe_keys.data();
+             int32_t* const recipes = this->recipes.data();
+             const uint64_t* const brightness = this->brightness.data();
+-            const bool scan = this->scan;
+-            const size_t groups = this->groups;
+-            const i32x4* const scan_r = this->scan_r.data();
+-            const i32x4* const scan_g = this->scan_g.data();
+-            const i32x4* const scan_b = this->scan_b.data();
+-            const int32_t* const scan_index = this->scan_index.data();
+             auto darker = [&](int32_t a, int32_t b) {return brightness[size_t(a)] < brightness[size_t(b)];};
+             // Inlined by force here and in pick_recipe: in a function this size the compiler kept them out of line, and
+             // ordered dithering at 16 colours took 7% longer than when map_pixels was one function (3.6.0).
+@@ -1333,27 +1362,6 @@
+                 }
+                 return scan_index[chosen];
+             };
+-            // The same scan for a target inside the cube, where every squared distance is at most 3 * 255^2 < 2^24: each
+-            // lane's key is distance * 128 + position (positions are under 128, since the scan is for palettes of at most
+-            // 96 colours), so the smallest key is the nearest entry with ties to the smaller position, as above, in one
+-            // vector minimum per group and one over the lanes.
+-            auto scan_nearest_inside = [&](const int32_t* target) __attribute__((always_inline)) -> int32_t {
+-                const i32x4 tr = {target[0], target[0], target[0], target[0]};
+-                const i32x4 tg = {target[1], target[1], target[1], target[1]};
+-                const i32x4 tb = {target[2], target[2], target[2], target[2]};
+-                i32x4 best = {INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX};
+-                i32x4 position = {0, 1, 2, 3};
+-                for (size_t g = 0; g < groups; g++) {
+-                    const i32x4 dr = scan_r[g] - tr, dg = scan_g[g] - tg, db = scan_b[g] - tb;
+-                    const i32x4 key = ((dr * dr + dg * dg + db * db) << 7) | position;
+-                    best = key < best ? key : best;
+-                    position += 4;
+-                }
+-                const i32x4 swapped = __builtin_shufflevector(best, best, 2, 3, 0, 1);
+-                const i32x4 pairs = best < swapped ? best : swapped;
+-                const int32_t least = pairs[0] < pairs[1] ? pairs[0] : pairs[1];
+-                return scan_index[size_t(least & 127)];
+-            };
+             auto pick_recipe = [&](float* wanted) __attribute__((always_inline)) -> int32_t {
+                 if (!scan) {return pick(wanted);}
+                 bool outside = false;

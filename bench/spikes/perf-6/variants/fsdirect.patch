@@ -1,0 +1,13 @@
+--- a/clustering.cpp	2026-12-06 08:17:01.069596575 +0000
++++ b/clustering.cpp	2026-12-06 08:17:07.212214965 +0000
+@@ -1313,6 +1313,10 @@
+                 wanted[c] = std::clamp(wanted[c], 0.0f, limit);
+                 target[c] = uint16_t(round_nonnegative(wanted[c]));
+             }
++            if (scan) {
++                const int32_t whole[3] = {target[0], target[1], target[2]};
++                return scan_nearest_inside(whole);
++            }
+             return rgb ? nearest_index(uint8_t(target[0]), uint8_t(target[1]), uint8_t(target[2])) : lookup(target);
+         };
+ 

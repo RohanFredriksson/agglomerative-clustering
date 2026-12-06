@@ -1,0 +1,15 @@
+mode cluster runs 7; load before 1.29/1.30/0.62
+image	config	base ms	noexc ms	lto ms	o4 ms	converge ms	noexc change	lto change	o4 change	converge change	identical
+kodim23	rgb8	128	126	126	128	127	-1.1%	-1.2%	0.1%	-0.5%	yes
+kodim23	rgb6	42	41	42	41	42	-1.6%	-0.6%	-1.8%	-0.7%	yes
+kodim23	oklab8	138	138	140	140	139	0.3%	1.7%	1.5%	0.7%	yes
+kodim03	rgb8	55	56	55	56	55	1.4%	-0.1%	2.2%	-0.8%	yes
+kodim03	rgb6	23	23	23	23	22	1.4%	2.0%	1.8%	-1.4%	yes
+kodim03	oklab8	60	60	60	61	60	-0.2%	-0.6%	0.4%	-0.1%	yes
+kodim14	rgb8	93	92	91	92	91	-0.9%	-1.8%	-0.8%	-1.4%	yes
+kodim14	rgb6	37	37	37	38	37	-0.2%	-0.1%	0.1%	-0.6%	yes
+kodim14	oklab8	108	108	108	108	107	-0.2%	-0.6%	-0.2%	-1.0%	yes
+mosaic	rgb8	735	746	739	740	776	1.5%	0.5%	0.7%	5.6%	yes
+mosaic	rgb6	206	209	203	207	207	1.3%	-1.3%	0.4%	0.4%	yes
+mosaic	oklab8	1359	1313	1323	1331	1276	-3.4%	-2.7%	-2.1%	-6.1%	yes
+load after 1.05/1.20/0.66; outputs that differ: 0
