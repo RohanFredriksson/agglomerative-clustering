@@ -1,0 +1,15 @@
+Kodak, RGB, 10 rounds at most. ms: median over photos. same: largest relative difference in error, WASM loop against JS loop.
+
+Clustering (buildClustering, for scale): 60.1 ms median per photo.
+
+| k | detail | swatches ms | JS loop ms | WASM loop ms | JS / WASM | same |
+|---|---|---|---|---|---|---|
+| 16 | 16 | 0.1 | 0.1 | 0.0 | 2.8x | 0.000% |
+| 16 | 64 | 0.2 | 0.6 | 0.2 | 3.3x | 0.000% |
+| 16 | every colour | 8.1 | 19.6 | 7.5 | 2.6x | 0.000% |
+| 64 | 16 | 0.2 | 1.4 | 0.3 | 4.6x | 0.000% |
+| 64 | 64 | 0.8 | 6.9 | 1.6 | 4.2x | 0.000% |
+| 64 | every colour | 8.7 | 56.9 | 14.2 | 4.0x | 0.000% |
+| 256 | 16 | 0.9 | 19.8 | 4.1 | 4.8x | 0.000% |
+| 256 | 64 | 3.4 | 88.5 | 17.9 | 4.9x | 0.000% |
+| 256 | every colour | 8.8 | 185.9 | 38.0 | 4.9x | 0.000% |

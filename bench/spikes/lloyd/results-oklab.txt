@@ -1,0 +1,16 @@
+OKLab clustering, 24 Kodak photos, mapped by quantizeWithPalette. Means over photos.
+
+| k | palette | PSNR dB | ΔE2000 |
+|---|---|---|---|
+| 16 | cut | 29.31 | 4.463 |
+| 16 | refined in OKLab | 29.47 | 4.372 |
+| 16 | refined in RGB | 29.66 | 4.302 |
+| 16 | OKLab, untagged | 29.81 | 4.410 |
+| 64 | cut | 34.89 | 2.541 |
+| 64 | refined in OKLab | 35.03 | 2.502 |
+| 64 | refined in RGB | 35.16 | 2.497 |
+| 64 | OKLab, untagged | 35.50 | 2.566 |
+| 256 | cut | 39.37 | 1.602 |
+| 256 | refined in OKLab | 39.51 | 1.578 |
+| 256 | refined in RGB | 39.64 | 1.592 |
+| 256 | OKLab, untagged | 40.17 | 1.636 |
