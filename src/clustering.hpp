@@ -108,6 +108,12 @@ private:
     Review review = Review::idle;
     int review_index = 0;
     int review_first = 0;  // the candidate the review started from (for review_fraction)
+    // The first review (every colour a cluster, from the finest size) searches by halving between these indices: low
+    // passes (size 1 always holds 24 on average, or is the last resort), high is the finest still possible. Counting
+    // each size from the finest down took 8 full passes on a Kodak photo, 4 or 5 this way; the size chosen changes
+    // speed only, never output (bench/spikes/perf-7). Later reviews step down one size at a time from the current one.
+    // `review_passes` counts the halving's passes, for review_fraction.
+    int review_low = -1, review_high = -1, review_passes = 0;
     size_t review_cursor = 0;
     size_t review_chunk = 0;
     size_t review_occupied = 0;
@@ -374,6 +380,13 @@ public:
             if (this->next_review == std::numeric_limits<size_t>::max()) {index = int(std::size(dimensions)) - 1;}
             this->review_index = index;
             this->review_first = index;
+            this->review_low = this->review_high = -1;
+            this->review_passes = 0;
+            if (this->next_review == std::numeric_limits<size_t>::max() && index > 1) {
+                this->review_low = 0;
+                this->review_high = index;
+                this->review_index = (index + 1) / 2;
+            }
             this->review_cursor = 0;
             this->review_chunk = 0;
             this->review_occupied = 0;
@@ -381,7 +394,16 @@ public:
         }
         // The finest size from the current one down whose occupied cells hold `target_occupancy` clusters on average
         if (this->review == Review::choose) {
-            while (this->review_index > 0) {
+            while (this->review_low >= 0 && this->review_low < this->review_high) {
+                if (!this->count_occupied(timed, deadline)) {return false;}
+                if (double(this->alive) >= target_occupancy * double(this->review_occupied)) {this->review_low = this->review_index;} else {this->review_high = this->review_index - 1;}
+                this->review_index = this->review_low == this->review_high ? this->review_low : (this->review_low + this->review_high + 1) / 2;
+                this->review_passes++;
+                this->review_cursor = 0;
+                this->review_chunk = 0;
+                this->review_occupied = 0;
+            }
+            while (this->review_low < 0 && this->review_index > 0) {
                 if (!this->count_occupied(timed, deadline)) {return false;}
                 if (double(this->alive) >= target_occupancy * double(this->review_occupied)) {break;}
                 this->review_index--;
@@ -417,6 +439,12 @@ public:
             within += double(this->review_chunk) / double(this->buckets[this->review_cursor].chunks.size());
         }
         within /= double(this->buckets.size());
+        if (this->review_low >= 0) {
+            // Halving: the index moves both ways, so count passes against the most it can take, ceil(log2(first + 1)).
+            int most = 0;
+            while ((1 << most) < this->review_first + 1) {most++;}
+            return 0.5 * std::min(1.0, (double(this->review_passes) + within) / double(most));
+        }
         return 0.5 * (double(this->review_first - this->review_index) + within) / double(this->review_first + 1);
     }
 
