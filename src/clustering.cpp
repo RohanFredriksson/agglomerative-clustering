@@ -956,13 +956,17 @@ class MappingJob {
     float recipe_strength = 0.0f;
     int recipe_bits = 0;
     std::vector<uint32_t> recipe_keys;
-    std::vector<int32_t> recipes;
+    std::unique_ptr<int32_t[]> recipes;  // not cleared: a slot is read only after its key says it was written
     std::vector<uint64_t> brightness;
     typedef int32_t i32x4 __attribute__((vector_size(16)));
     bool scan = false;
     size_t groups = 0;
     std::vector<i32x4> scan_r, scan_g, scan_b;
     std::vector<int32_t> scan_index;
+    // Floyd-Steinberg and Atkinson with at most 8 colours: two groups of the same layout, scanned for every target.
+    bool tiny = false;
+    i32x4 tiny_r[2], tiny_g[2], tiny_b[2];
+    int32_t tiny_index[8] = {};
 
 public:
 
@@ -1009,6 +1013,24 @@ public:
         this->match_keys.assign(color_space == ColorSpace::rgb ? 0 : size_t(1) << memo_bits, std::numeric_limits<uint32_t>::max());
         this->match_values.resize(this->match_keys.size());
 
+        // Floyd-Steinberg and Atkinson with at most 8 RGB colours (black and white, grey levels, e-ink inks) match each
+        // target by one scan of two groups of four with packed keys (see scan_nearest_inside), not the memo and the
+        // index: 7 to 28% faster at 4 and 8 colours, the same entries (bench/spikes/perf-6). From 16 colours the
+        // index's short cell lists win, and ordered dithering has its own scan for up to 96.
+        this->tiny = dither_method != 2 && color_space == ColorSpace::rgb && this->points.size() <= 8;
+        if (this->tiny) {
+            std::vector<int32_t> order(this->points.size());
+            for (size_t i = 0; i < order.size(); i++) {order[i] = int32_t(i);}
+            AgglomerativeClustering::insertion_sort(order.data(), order.size(), [&](int32_t a, int32_t b) {return this->keys[size_t(a)] < this->keys[size_t(b)];});
+            for (size_t i = 0; i < 8; i++) {
+                // Unused lanes repeat the last colour: never strictly nearer than it, and later in order, so never chosen.
+                const int32_t source = order[std::min(i, order.size() - 1)];
+                this->tiny_r[i / 4][i % 4] = this->points[size_t(source)][0];
+                this->tiny_g[i / 4][i % 4] = this->points[size_t(source)][1];
+                this->tiny_b[i / 4][i % 4] = this->points[size_t(source)][2];
+                this->tiny_index[i] = source;
+            }
+        }
         if (dither_method == 2) {
             this->method = Method::ordered;
             // Steps 0 is the default: 64 for two colours, where every one of the matrix's 65 shades shows on a smooth
@@ -1056,7 +1078,7 @@ public:
             while (image_bits < bits && (size_t(1) << image_bits) < 2 * this->pixels) {image_bits++;}
             this->recipe_bits = std::max(4, std::min(bits, image_bits));
             this->recipe_keys.assign(size_t(1) << this->recipe_bits, std::numeric_limits<uint32_t>::max());
-            this->recipes.resize((size_t(1) << this->recipe_bits) * this->steps);
+            this->recipes.reset(new int32_t[(size_t(1) << this->recipe_bits) * this->steps]);
             // Brightness for sorting a recipe: luma in RGB (in integers, so ties are exact), L in OKLab. Ties go to the
             // smaller packed RGB key, so the order, and the output, don't depend on the palette's order. Both go into
             // one 64-bit order key per entry, so a comparison is one load and one compare.
@@ -1267,6 +1289,11 @@ public:
         // constructor: near the cube it is clamped to the cube (in place, so the error left over is measured from the
         // clamped colour) and looked up in the index; further out it is matched exactly, unclamped. Every method picks
         // its colours through this.
+        const bool tiny = this->tiny;
+        const i32x4* const tiny_r = this->tiny_r;
+        const i32x4* const tiny_g = this->tiny_g;
+        const i32x4* const tiny_b = this->tiny_b;
+        const int32_t* const tiny_index = this->tiny_index;
         auto pick = [&](float* wanted) -> int32_t {
             bool outside = false;
             for (int c = 0; c < 3; c++) {
@@ -1277,6 +1304,21 @@ public:
             for (int c = 0; c < 3; c++) {
                 wanted[c] = std::clamp(wanted[c], 0.0f, limit);
                 target[c] = uint16_t(round_nonnegative(wanted[c]));
+            }
+            if (tiny) {
+                // distance << 7 | position, as scan_nearest_inside below: in-cube distances are under 2^24.
+                const i32x4 tr = {target[0], target[0], target[0], target[0]};
+                const i32x4 tg = {target[1], target[1], target[1], target[1]};
+                const i32x4 tb = {target[2], target[2], target[2], target[2]};
+                const i32x4 d0r = tiny_r[0] - tr, d0g = tiny_g[0] - tg, d0b = tiny_b[0] - tb;
+                const i32x4 d1r = tiny_r[1] - tr, d1g = tiny_g[1] - tg, d1b = tiny_b[1] - tb;
+                const i32x4 k0 = ((d0r * d0r + d0g * d0g + d0b * d0b) << 7) | i32x4{0, 1, 2, 3};
+                const i32x4 k1 = ((d1r * d1r + d1g * d1g + d1b * d1b) << 7) | i32x4{4, 5, 6, 7};
+                const i32x4 best = k0 < k1 ? k0 : k1;
+                const i32x4 swapped = __builtin_shufflevector(best, best, 2, 3, 0, 1);
+                const i32x4 pairs = best < swapped ? best : swapped;
+                const int32_t least = pairs[0] < pairs[1] ? pairs[0] : pairs[1];
+                return tiny_index[size_t(least & 7)];
             }
             return rgb ? nearest_index(uint8_t(target[0]), uint8_t(target[1]), uint8_t(target[2])) : lookup(target);
         };
@@ -1296,7 +1338,7 @@ public:
             const float recipe_strength = this->recipe_strength;
             const int recipe_bits = this->recipe_bits;
             uint32_t* const recipe_keys = this->recipe_keys.data();
-            int32_t* const recipes = this->recipes.data();
+            int32_t* const recipes = this->recipes.get();
             const uint64_t* const brightness = this->brightness.data();
             const bool scan = this->scan;
             const size_t groups = this->groups;

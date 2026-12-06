@@ -121,6 +121,18 @@ describe.each([...Object.keys(synthetic), ...kodak.map((image) => image.name)])(
         const huge = await (await buildClustering(rgba)).getPalette(1100);
         check(`${name}/map/rgb/1100/dither-ordered`, await quantizeWithPalette(rgba, huge, { dither: 'ordered', width }));
         const indexed = (result) => new Uint8Array([...result.palette, ...new Uint8Array(result.indices.buffer), (result.transparentIndex ?? -1) & 255]);
+        // Floyd-Steinberg and Atkinson search RGB palettes of at most 8 colours their own way (4.3.3); these were recorded
+        // before that, so they pin it to the index's answers: black and white, four greys, the seven e-ink inks, and 8
+        // extracted colours (with the transparent entry, so 7 of them plus one).
+        const fixed = { bw: [0, 0, 0, 255, 255, 255], greys: [0, 0, 0, 85, 85, 85, 170, 170, 170, 255, 255, 255],
+            eink: [0, 0, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 255, 128, 0] };
+        for (const [palette, colours] of Object.entries(fixed)) {
+            for (const method of ['floyd-steinberg', 'atkinson']) {
+                check(`${name}/map/rgb/${palette}/dither-${method}`, await quantizeWithPalette(rgba, colours, { dither: method, width }));
+            }
+        }
+        check(`${name}/quantize/rgb/8/dither-atkinson-0.5`, await quantize(rgba, 8, { dither: { method: 'atkinson', strength: 0.5 }, width }));
+        check(`${name}/indices/rgb/8/dither/transparent`, indexed(await quantizeToIndices(rgba, 8, { dither: true, width, transparent: true })));
         check(`${name}/indices/rgb/16/dither/transparent`, indexed(await quantizeToIndices(rgba, 16, { dither: true, width, transparent: true })));
         check(`${name}/indices/rgb/16/dither-ordered/transparent`, indexed(await quantizeToIndices(rgba, 16, { dither: 'ordered', width, transparent: true })));
         check(`${name}/indices/oklab/16/dither-atkinson`, indexed(await quantizeToIndices(rgba, 16, { colorSpace: 'oklab', dither: 'atkinson', width })));
