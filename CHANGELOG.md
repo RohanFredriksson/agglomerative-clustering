@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.3.3 (unreleased)
+## 4.3.3
 
 ### Changed
 - **Clustering and ordered dithering are faster, and every output byte is the same.** Writing a clustering's result now sorts its merges with a radix sort instead of a merge sort and computes its checksum 8 bytes at a time: clustering takes 3.6% to 7.3% less time on Kodak photos and 2.0% to 4.3% less on a 9.4-megapixel mosaic of them, in RGB, at `precision: 6` and in OKLab. <!-- bench/spikes/perf-5/results/time-cluster-2.txt: WebAssembly, 11 runs alternating, median --> Ordered dithering to an RGB palette of up to 96 colours finds each recipe step's colour with one packed key per palette entry: at 16 colours it takes 5.3% to 9.8% less time, and indexed output 6.1% to 8.7% less; Floyd–Steinberg and undithered mapping are unchanged. <!-- bench/spikes/perf-5/results/time-map-pack.txt --> The `.wasm` shrinks by 252 bytes. Nothing in the API changes.
