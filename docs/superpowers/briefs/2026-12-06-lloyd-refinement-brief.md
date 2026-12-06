@@ -43,7 +43,7 @@ Quality, 24 Kodak photos, every palette scored by the bench's one nearest-colour
   - The charter: "One job: exact Ward colour quantization". The tree stays exact Ward; a refined palette is not a cut of it. This is the first output that isn't.
   - WebAssembly size (not measured; the loop is small, an index reuse smaller still), tests, docs, types, worker routing.
 
-Against that, the recipe costs every user who wants the better palette under 40 lines of k-means, a `detail` choice and the tag trap, and 5 times the time at k = 256. The gain is consistent (every image, every size) but small per image: 0.15 to 0.2 dB, 0.03 to 0.09 ΔE2000. No pictures were compared, so whether people can see it is open.
+Against that, the recipe costs every user who wants the better palette under 40 lines of k-means, a `detail` choice and the tag trap, and 5 times the time at k = 256. The gain is consistent (every image, every size) but small per image: 0.15 to 0.2 dB, 0.03 to 0.09 ΔE2000. Side-by-side pictures (four photos spanning the range of gains, k = 16 and 32, with and without dithering, each with the crop where refinement gains most and the one where it loses most) show visible but mixed differences: at k = 32 undithered the refined palette restores texture the cut flattens (kodim21's sea), at k = 16 it moves band edges and can merge neighbouring shades into one (kodim23's background greens), and dithered the two are hard to tell apart. Dithered, the gain mostly shrinks, and on kodim11 at k = 16 it reverses (ΔE2000 5.067 against the cut's 5.035). No one was shown them blind.<!-- bench/spikes/lloyd/pictures.mjs → results-pictures.txt -->
 
 ## Recommendation
 

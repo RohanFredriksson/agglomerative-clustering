@@ -13,6 +13,12 @@ Machine: a cloud container, 4 vCPUs of an Intel Xeon at 2.30 GHz, Node 22.23, Em
 - **Speed.** The recipe in JavaScript takes 0.9 ms at k = 16, 8.8 ms at 64 and 103 ms at 256 (64 swatches per entry; clustering is 60 ms). The same loop compiled to WebAssembly (`lloyd.cpp`, a plain four-wide scan, no index) is 3 to 5 times faster: 0.2, 1.6 and 17.9 ms for the loop alone, against 0.6, 6.9 and 88.5 ms in JavaScript, with the same result (`results-speed.txt`).
 - **Colour space: the expected trap isn't one.** On an OKLab clustering, refining in RGB gives a lower ΔE2000 than refining in OKLab at k = 16 and 64 (4.30 against 4.37, 2.497 against 2.502) and slightly higher at 256 (1.592 against 1.578), and both beat the cut (4.46, 2.54, 1.60). What matters is tagging the result: plain bytes are mapped in RGB, which raises ΔE back above the cut's at 64 and 256 (2.566, 1.636) (`results-oklab.txt`).
 
+## Pictures
+
+Looked at (not blind) on the sheets from `pictures.mjs`:
+- **The differences are visible, but they read as different more often than as better.** At k = 32 without dither the refined palette keeps texture the cut flattens: kodim21's sea is a flat grey in the cut and textured water refined. At k = 16 it mostly moves where the bands fall; in kodim23 it renders the parrot's head closer but merges the out-of-focus greens into one flat shade (that sheet's "loses most" crop).
+- **Dithered, the two are hard to tell apart,** and the numbers agree: the gain shrinks (kodim23 k = 32: MSE 264.6 against 264.5) and on kodim11 at k = 16 it reverses (ΔE2000 5.067 against 5.035, MSE 145.9 against 145.8) (`results-pictures.txt`).
+
 ## Files
 
 | file | what |
@@ -23,6 +29,7 @@ Machine: a cloud container, 4 vCPUs of an Intel Xeon at 2.30 GHz, Node 22.23, Em
 | `oklab.mjs` → `results-oklab.txt` | An OKLab clustering refined in OKLab, in RGB, and the OKLab result passed untagged, mapped by `quantizeWithPalette`. |
 | `lloyd.cpp`, `build.sh` | The loop in C++, built to WebAssembly with `-O3 -msimd128` into `build/` (gitignored). |
 | `speed.mjs` → `results-speed.txt` | `getSwatches`, the JavaScript loop and the WebAssembly loop, timed apart. |
+| `pictures.mjs` → `pictures/` (gitignored), `results-pictures.txt` | Side-by-side sheets: original, cut, refined, mapped by `quantizeWithPalette`, without and with `dither: true`, for kodim23, kodim22 (the largest gains at k = 16), kodim21 (typical) and kodim11 (the smallest). Per photo and k (16, 32), two crops at 2x: where refinement lowers the error most and where it raises it most, chosen on the undithered output. Plus the full frame at k = 16. About 6 s. |
 
 ## Re-run
 
@@ -33,6 +40,7 @@ node bench/spikes/lloyd/quality.mjs > bench/spikes/lloyd/results-quality.txt   #
 node bench/spikes/lloyd/nested.mjs  > bench/spikes/lloyd/results-nested.txt    # about 3 minutes
 node bench/spikes/lloyd/oklab.mjs   > bench/spikes/lloyd/results-oklab.txt
 node bench/spikes/lloyd/speed.mjs   > bench/spikes/lloyd/results-speed.txt     # alone on the machine
+node bench/spikes/lloyd/pictures.mjs > bench/spikes/lloyd/results-pictures.txt
 ```
 
 The Kodak photos are downloaded into `fixtures/images/` on first use (see `CLAUDE.md` for a proxy).
@@ -41,4 +49,4 @@ The Kodak photos are downloaded into `fixtures/images/` on first use (see `CLAUD
 
 - A built-in's real cost: the loop in `src/` would also walk the clustering's records for the swatches instead of `getSwatches`, could use the mapping's `PaletteIndex` or `KDTree` instead of a full scan (likely much faster at k = 256), and adds some WebAssembly size; none of that was built.
 - Dithered output, `precision` below 8 through the bench (an earlier check on 16 photos at `precision: 6`: refining from the clustering's grouped colours gave −3.4% and −3.5% MSE at k = 16 and 64, against −3.5% and −4.1% from the image's own colours), alpha-weighted images.
-- Whether the gain shows: 0.15 to 0.2 dB and 0.03 to 0.09 ΔE2000 are small per image; no pictures were compared.
+- A blind comparison: the pictures below were looked at with their labels.
