@@ -1,0 +1,3 @@
+own accessor | structuredClone: [1,2,3] | v8: [1,2,3] | postMessage: [1,2,3]
+prototype getter | structuredClone: undefined | v8: undefined | postMessage: undefined
+own data | structuredClone: [1,2,3] | v8: [1,2,3] | postMessage: [1,2,3]
