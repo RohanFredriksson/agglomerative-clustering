@@ -46,7 +46,7 @@ const fromJpeg = { data: decoded.data, format: 'rgba', width: decoded.width, hei
 
 ```js
 import sharp from 'sharp';
-import { buildSwatches } from 'agglomerative-clustering';
+import { buildClustering } from 'agglomerative-clustering';
 
 async function decodeImage(input) {
     const { data, info } = await sharp(input)        // a path, a Buffer or a Uint8Array
@@ -57,7 +57,7 @@ async function decodeImage(input) {
     return { data, format: 'rgba', width: info.width, height: info.height };
 }
 
-const swatches = await buildSwatches(await decodeImage('photo.jpg'), 6);
+const swatches = await (await buildClustering(await decodeImage('photo.jpg'))).getSwatches(6);
 ```
 
 **In a browser**, from a `File`, a `Blob` or a `fetch` response's `blob()`. It runs in a worker too, where `OffscreenCanvas` also exists:
@@ -105,10 +105,10 @@ async function decodeImage(bytes) {
 }
 ```
 
-Under `wrangler dev`, a 768×512 image decoded in 4–20 ms, and a 12-megapixel JPEG in 139 ms (`buildSwatches(image, 5, { precision: 6 })` then took about 400 ms more). The worker, with the library, came to 290 KB gzipped. Leave out the decoders you don't need; AVIF is `@jsquash/avif`, about 330 KB more gzipped.
+Under `wrangler dev`, a 768×512 image decoded in 4–20 ms, and a 12-megapixel JPEG in 139 ms (swatches with `precision: 6` then took about 400 ms more). The worker, with the library, came to 290 KB gzipped. Leave out the decoders you don't need; AVIF is `@jsquash/avif`, about 330 KB more gzipped.
 
 **What to watch for:**
-- **RGB bytes passed bare are an error.** sharp's plain `.raw()` gives RGB for a JPEG; a bare `Uint8Array` is read as RGBA, and the palette comes out wrong whenever the length happens to be a multiple of 4. Keep `.ensureAlpha()`, or pass `{ data, format: 'rgb', width }`. The library throws `invalid-argument` when it sees this. It recognises RGB and grey from how the bytes look, so it can miss flat or graphic grey and some one-channel images: always pass grey expanded to RGBA.
+- **RGB bytes passed bare are an error.** sharp's plain `.raw()` gives RGB for a JPEG; a bare `Uint8Array` is read as RGBA, and the palette comes out wrong whenever the length happens to be a multiple of 4. Keep `.ensureAlpha()`, or pass `{ data, format: 'rgb', width, height }`. The library throws `invalid-argument` when it sees this. It recognises RGB and grey from how the bytes look, so it can miss flat or graphic grey and some one-channel images: always pass grey expanded to RGBA.
 - **Decoders that return the file's own layout.** fast-png (good for writing palette PNGs, [below](#gifs-and-palette-pngs)) returns palette indices, 1 or 2 channels, 16-bit `Uint16Array`s and 1-, 2- and 4-bit rows still packed, as the file stores them. None of these is RGBA, and passed without `width`, some are accepted with no error. To read PNGs, use a decoder that expands them: the ones above, or pngjs in Node. To keep fast-png, see [below](#keeping-fast-png). The library rejects grey bytes passed bare with an `invalid-argument` error, but only when they look like grey: it can miss flat or graphic grey and some one-channel images, so always pass grey expanded to RGBA.
 - **Animations give their first frame** with sharp and in Chromium, and with omggif for a GIF on the edge; an animated WebP fails to decode on the edge (jsquash's "Decoding error"). For one palette across the frames, see [Animated GIFs and sets of images](#animated-gifs-and-sets-of-images).
 - **Colour profiles on the edge.** jsquash ignores a file's embedded profile, so a Display P3 photo (from recent iPhones and Macs) gives somewhat duller colours: its palette fitted the photo 1.47 times worse in mean squared error. sharp and browsers convert to sRGB.
@@ -140,15 +140,13 @@ Expanding grey takes about 45–52 ms at 12 megapixels. There is no grey format 
 ## Swatches and choosing a palette size
 
 ```js
-import { buildSwatches, buildClustering } from 'agglomerative-clustering';
+import { buildClustering } from 'agglomerative-clustering';
 
-// Colours with their share of the image, in one call
-const { palette, weights, shares } = await buildSwatches(image, 8);
-// palette: flat RGB bytes, weights: pixels per colour, shares: each colour's share of the image (they sum to 1)
-
-// Or cluster once and cut it as often as you like (well under a millisecond each)
+// Cluster once, then cut it as often as you like (well under a millisecond each)
 const clustering = await buildClustering(image);
-const eight = await clustering.getSwatches(8);
+const { palette, weights, shares } = await clustering.getSwatches(8);
+// palette: flat RGB bytes, weights: pixels per colour, shares: each colour's share of the image (they sum to 1)
+const five = await clustering.getSwatches(5);
 ```
 
 How many to ask for: 5 to 8 for a set of swatches to show. To *pick* from them (an accent colour, a theme), ask for 12 to 16: a small vivid area, such as a red sign in a street scene, only gets a colour of its own once the bigger areas have been split. Each colour is the average of its cluster, so it is a little less saturated than the image's most vivid pixels, and a white background comes back as a near-white such as `[254, 254, 254]` rather than exactly `#ffffff`. On a smooth single-hue photo no colour has a large share (the shares fall as `k` grows), so judge the heaviest swatch against the others, not by a fixed share. See [Picking colours from swatches](#picking-colours-from-swatches). For hex strings and the largest share first, see [Heaviest first](#heaviest-first).
@@ -176,14 +174,16 @@ const k = await sizeForError(clustering, 8);   // looks reduced, but fine
 To reach a target on the mapped image itself, by a score you choose, search the sizes. Each step maps the image once:
 
 ```js
+import { quantize } from 'agglomerative-clustering';
+
 // The smallest palette whose mapped image scores at most `target`, up to `most` colours. `score(original, mapped)`
 // compares two RGBA byte arrays, lower is better (a mean ΔE2000 from a colour library, say). `image` is ImageData or
-// { data, format: 'rgba', width }.
+// { data, format: 'rgba', width, height }.
 async function sizeForScore(clustering, image, score, target, most = 256) {
   let low = 1, high = Math.min(most, (await clustering.getClusteringInfo()).maxColors);
   while (low < high) {
     const k = (low + high) >> 1;
-    const mapped = await clustering.quantize(image, k);
+    const mapped = await quantize(image, await clustering.getPalette(k));
     if (score(image.data, mapped.data) <= target) {high = k;} else {low = k + 1;}
   }
   return low;   // the cap when no smaller size scores well enough
@@ -205,14 +205,14 @@ const GIFEncoder = gifenc.GIFEncoder ?? gifenc.default.GIFEncoder;
 import { quantizeToIndices } from 'agglomerative-clustering';
 
 // k counts the transparent entry, so 256 is the most a GIF holds. `image` is { data, format: 'rgba', width, height }.
-const { palette, indices, indexBits, transparentIndex } = await quantizeToIndices(image, 256, { transparent: true });
+const { entries, indices, indexBits, transparentIndex } = await quantizeToIndices(image, 256, { transparent: true });
 if (indexBits !== 8) {throw new Error('unreachable: 256 entries or fewer have 8-bit indices');}   // tells TypeScript `indices` is a Uint8Array
 // gifenc and fast-png take a palette as [r, g, b] entries; the library's is flat bytes, transparent entry included.
 const toEntries = (flat) => Array.from({ length: flat.length / 3 }, (_, i) => [flat[3 * i], flat[3 * i + 1], flat[3 * i + 2]]);
-const entries = toEntries(palette);
+const colors = toEntries(entries);
 
 const gif = GIFEncoder();
-gif.writeFrame(indices, image.width, image.height, { palette: entries, transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 });
+gif.writeFrame(indices, image.width, image.height, { palette: colors, transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 });
 gif.finish();
 const bytes = gif.bytes();
 ```
@@ -223,20 +223,20 @@ const bytes = gif.bytes();
 import { encode } from 'fast-png';
 
 // `toEntries` is from the GIF recipe above. The result is the `data` and `palette` that fast-png takes.
-function forPng({ palette, indices, transparentIndex }) {
+function forPng({ entries, indices, transparentIndex }) {
   const t = transparentIndex ?? 0;
   const swap = (i) => (i === t ? 0 : i === 0 ? t : i);
-  const entries = toEntries(palette);
+  const colors = toEntries(entries);
   return {
     data: indices.map(swap),
-    palette: entries.map((_, i) => [...entries[swap(i)], i === 0 && transparentIndex !== null ? 0 : 255]),
+    palette: colors.map((_, i) => [...colors[swap(i)], i === 0 && transparentIndex !== null ? 0 : 255]),
   };
 }
 
-const png = encode({ width: image.width, height: image.height, depth: 8, channels: 1, ...forPng({ palette, indices, transparentIndex }) });
+const png = encode({ width: image.width, height: image.height, depth: 8, channels: 1, ...forPng({ entries, indices, transparentIndex }) });
 ```
 
-Leave out `transparent` from the `quantizeToIndices` call for an opaque image, and `forPng` returns the indices and palette unchanged (with alpha 255). Don't pass `indices` and `palette` to the encoder yourself for an image with a transparent entry, and don't swap only one of them.
+Leave out `transparent` from the `quantizeToIndices` call for an opaque image, and `forPng` returns the indices and palette unchanged (with alpha 255). Don't pass `indices` and `entries` to the encoder yourself for an image with a transparent entry, and don't swap only one of them.
 
 `transparent` is on or off for each pixel, so a palette PNG can't hold soft edges or shadows: pixels with alpha below the cutoff become the transparent entry and the rest are drawn opaque. For those, write an RGBA PNG with the palette's colours and each pixel's own alpha, which is the [straight-output recipe](#straight-pixels-from-a-premultiplied-source) (it works for a straight source too, with `premultiplied` left off).
 
@@ -259,12 +259,12 @@ for (const frame of frames) {
   // The same colours at the same indices in every frame, and the transparent entry (when a frame has transparent pixels)
   // right after them: index 255, or fewer when the sample has fewer than 255 colours. Ordered dithering is a fixed pattern, so the parts of the picture that don't move stay the same from
   // frame to frame; error diffusion would make them shimmer.
-  const { palette, indices, transparentIndex } = await quantizeToIndices(frame, shared, { transparent: true, dither: 'ordered' });
-  gif.writeFrame(indices, width, height, { palette: toEntries(palette), transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 })
+  const { entries, indices, transparentIndex } = await quantizeToIndices(frame, shared, { transparent: true, dither: 'ordered' });
+  gif.writeFrame(indices, width, height, { palette: toEntries(entries), transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 })
 }
 ```
 
-- **Cut once, map with the palette.** A palette passed to `quantizeToIndices` has the transparent entry added after it, so 255 colours make at most 256 entries. Cutting per frame instead (`clustering.quantizeToIndices(frame, 256)`) gives a frame without transparent pixels 256 colours, a finer cut with one colour split in two, so still parts of the picture would change colour between frames.
+- **Cut once, map with the palette.** A palette passed to `quantizeToIndices` has the transparent entry added after it, so 255 colours make at most 256 entries. Cutting per frame instead (each frame's own 256-entry cut) gives a frame without transparent pixels 256 colours, a finer cut with one colour split in two, so still parts of the picture would change colour between frames.
 - **A frame with no transparent pixels has no transparent entry**, so its palette is one entry shorter; a GIF with one global palette can use the longer one throughout. Take the transparent entry's index from `transparentIndex` (it is `shared.length / 3`: 255 when the sample has that many colours, fewer for an animation of few colours, such as pixel art).
 - **Every frame of a GIF has its size.** The example writes all frames at `width` × `height`; for a set of photos of different shapes, resize them to one size first (sharp: `resize(width, height, { fit: 'contain', background })` letterboxes). Clustering the sample doesn't need this: the frames are joined as pixels, without a width.
 - **In parallel:** with the worker entry, a few `createWorker()`s map frames side by side. On small frames (320×240) the cost of sending them across outweighs the gain.
@@ -275,7 +275,7 @@ Ordered dithering builds a recipe (a mix of palette colours) for every distinct 
 
 ```js
 // Maps `frames` (all the same size, { data, format: 'rgba', width, height }) with `palette`, `batch` frames per call.
-// Returns { palette, indices, transparentIndex } for each frame. A batch's indices share one buffer: .slice() one
+// Returns { entries, indices, transparentIndex } for each frame. A batch's indices share one buffer: .slice() one
 // before transferring it.
 async function mapFramesInBatches(frames, palette, batch = 12) {
   const { width, height } = frames[0];
@@ -291,10 +291,10 @@ async function mapFramesInBatches(frames, palette, batch = 12) {
       const last = frame.data.subarray((height - 1) * rowBytes, height * rowBytes);
       for (let y = height; y < rows; y++) {data.set(last, (i * rows + y) * rowBytes);}
     });
-    const { palette: entries, indices, transparentIndex } = await quantizeToIndices(
+    const { entries, indices, transparentIndex } = await quantizeToIndices(
       { data, format: 'rgba', width, height: group.length * rows }, palette, { transparent: true, dither: 'ordered' });
     group.forEach((_, i) => {
-      results.push({ palette: entries, indices: indices.subarray(i * rows * width, (i * rows + height) * width), transparentIndex });
+      results.push({ entries, indices: indices.subarray(i * rows * width, (i * rows + height) * width), transparentIndex });
     });
   }
   return results;
@@ -304,7 +304,7 @@ async function mapFramesInBatches(frames, palette, batch = 12) {
 <!-- Measured by bench/spikes/recipe-reuse/batch-recipe.mjs; results in bench/spikes/recipe-reuse/results-batch-recipe.txt. -->
 - **How much faster:** on 36-frame clips (480×270 and 160×90; 255 colours, 16 colours, black and white), batches of 12 took 0.36 to 0.78 of the time of one call per frame on film, and 0.12 to 0.29 on clips whose pixels repeat exactly, such as screen recordings and pans. Larger batches are faster still (the whole clip in one call: 0.27 to 0.69 and 0.06 to 0.24).
 - **Why it gives the same indices:** with ordered dithering a pixel's result depends only on its own colour and its position in the 8×8 pattern, counted from the image's top-left pixel, a property that holds through 3.x ([Choosing a dither method](api.md#choosing-a-dither-method)). Padding each frame to a multiple of 8 rows keeps every frame on the same grid; without it, every frame after the first would get a shifted pattern, still valid but no longer the same from frame to frame. Only ordered dithering works this way: error diffusion would carry error from one frame into the next.
-- **Other settings:** change the options in the call (`dither: { method: 'ordered', steps: 8 }`, `colorSpace: 'oklab'`, a `transparent` cutoff), keeping the method ordered.
+- **Other settings:** change the options in the call (`dither: { method: 'ordered', steps: 8 }`, a `transparent` cutoff), keeping the method ordered; to match in OKLab, pass an OKLab `Palette` (`new Palette(bytes, 'oklab')`, or a cut of an OKLab clustering).
 - **The transparent entry comes per batch:** when any frame in a batch has transparent pixels, every frame in it gets the transparent entry, so `palette` and `transparentIndex` are the batch's. A GIF with one global palette uses the longer palette anyway.
 - **Memory:** a batch is copied once here and once more into the library, so 12 frames at 960×540 take about 50 MB. Keep batches to a few dozen frames: the library reloads its WebAssembly module after a call that leaves it above 256 MB.
 - **With workers,** give each worker whole batches: frames mapped in different calls build their recipes again.
@@ -377,7 +377,7 @@ video.requestVideoFrameCallback(onFrame);
 
 ## Workers
 
-Clustering a photo takes about 70 ms, too long to run on a page's main thread while someone drags a slider. The worker entry has the same functions, run in a Web Worker (or a worker thread in Node). A `Clustering`'s methods (`clustering.getPalette(k)`) are the exception: they run on the thread that calls them, so with this entry, re-cut through a handle (below) or the function forms.
+Clustering a photo takes about 70 ms, too long to run on a page's main thread while someone drags a slider. The worker entry has the same functions, run in a Web Worker (or a worker thread in Node). A `Clustering`'s methods (`clustering.getPalette(k)`) are the exception: they run on the thread that calls them, so with this entry, re-cut through a handle (below) or the function forms. Handles are deprecated since 4.5.0 and stay the way to re-cut in a worker until 5.0, whose clustering cuts on any thread ([Preparing for 5.0](migrating.md#preparing-for-50)).
 
 ```js
 import { quantize } from 'agglomerative-clustering/worker';   // same API, one shared worker
@@ -490,7 +490,7 @@ Hardware, craft and print often have a palette you didn't choose. `quantizeToInd
 
 ```js
 const eink = [0,0,0, 255,255,255, 0,255,0, 0,0,255, 255,0,0, 255,255,0, 255,128,0];   // black white green blue red yellow orange
-const { indices } = await quantizeToIndices({ data, format: 'rgba', width }, eink, { dither: true });
+const { indices } = await quantizeToIndices({ data, format: 'rgba', width, height }, eink, { dither: true });
 // indices[i] is the entry of `eink` for pixel i: pack it to 4 bits per pixel for the panel
 ```
 
@@ -500,6 +500,7 @@ const { indices } = await quantizeToIndices({ data, format: 'rgba', width }, ein
 - **Choosing N colours from a fixed set** (the 12 threads that best represent a photo out of 400) is `clustering.chooseFrom(palette, k)`: `palette` is the flat RGB chart and `k` the number of entries to choose. It returns `{ indices, palette }`: `indices` are positions in the chart, ascending (not ranked: the order says nothing about use), and `palette` their colours, ready for `quantizeToIndices(image, palette)`. It always gives exactly `k` entries. It is a good choice, not always the best one.
   - **How it chooses.** It cuts the clustering, snaps each cut colour to its nearest entry, and cuts finer until `k` distinct entries appear; after clustering this takes about a millisecond. On the Kodak photos with large charts that start beat "the N most used threads" by about 3 to 4 dB PSNR at 6 to 12 threads; the gain shrinks as N grows. It then swaps entries in and out while a swap brings the mapped image closer to the photo. That can find an entry that serves several of the image's colours at once, which snapping each cut colour can't. On the 24 Kodak photos with a 584-colour chart, mapped in RGB without dithering, the swaps lowered the mean ΔE2000 of the starting choice from 9.25 to 8.52 at 6 threads and from 7.77 to 7.13 at 12 (better on 19 and 21 of the 24 photos, worse on 4 and 3), and raised PSNR by 0.4 to 0.45 dB<!-- bench/spikes/fixed-subset-oklab/measure.mjs → results.txt -->. The swaps work on 1024 swatches, so their time doesn't grow with the image.
   - **Which space to score in.** `chooseFrom` scores in sRGB values by default, like the library's `colorSpace`, whatever space the clustering was made in. Pass `{ colorSpace: 'oklab' }` for a lower mean ΔE2000, which on the page shows as a closer match in large soft areas such as backgrounds and skin; the gain follows the space the search scores in, not the one you map in. But it can grey out small vivid areas: with 12 of 584 threads it lowered the mean ΔE2000 on the Kodak photos from 7.13 to 6.87, yet the most saturated pixels (8.6% of them) came out further off (10.74 against 9.85) and duller, and on the parrots photo at 16 threads the pink cheek patch and a teal feather turned grey (seen by eye in an exploratory test). From 24 threads that cost was gone, and with a few widely spaced colours OKLab was better throughout: with 4 of 26 pigments, a mean ΔE2000 of 18.7 against 23.3<!-- bench/spikes/fixed-subset-oklab/accents.mjs → results-accents.txt; measure.mjs → results.txt -->. So for embroidery and other small vivid details, keep the default and compare both on your images; for a handful of paints or inks, use `{ colorSpace: 'oklab' }`. The snapping step stays in RGB: only the search's space was measured to matter.
+  - **In 5.0** it becomes a function, `chooseFrom(clustering, palette, k)`; the method is deprecated since 4.5.0 and has no other 4.x form, so keep using it.
   - **Speed:** each pass of the swaps sweeps the swatches once per entry in the chart: 18 ms for 12 of 584 threads and 34 ms for 40, 26 to 48 ms for 12 to 40 of 1000 (medians on the Kodak photos, 86 ms at worst; with `{ colorSpace: 'oklab' }`, 22 to 49 ms and 30 to 64 ms)<!-- bench/spikes/choose-from/speed.mjs → results-speed.txt: clustering.chooseFrom itself -->. A worker's `handle.chooseFrom(palette, k)` and `loaded.chooseFrom(palette, k)` run it in the worker, so the page doesn't wait for it.
   - **A live count under a slider.** The legend and the shopping list count stitches, which maps the image to the chosen entries: that pass, not `chooseFrom`, is the cost of moving a slider. On kodim23 with 584 threads, at 12 megapixels it took about 0.2 s undithered and 0.8 to 1.0 s dithered (12 and 40 entries), against 16 to 22 ms undithered and 67 to 82 ms dithered at 1 megapixel<!-- bench/spikes/choose-from/count-slider.mjs → results-count.txt -->. When the full-size pass is slow for a slider, count on a downscaled copy for the live legend and run the full-size count once, when the person stops (counts on a downscaled copy differ from the full-size ones, more so dithered, so the legend changes when the full-size count runs). In a worker, `handle.quantizeToIndicesWithPalette(choice.palette, options)` on the handle of `worker.cluster(image)` keeps the image in the worker, so a slider move doesn't send it again.
 
@@ -535,11 +536,11 @@ For placeholders, theming or colour search over a site's images, one call each i
 - **Downscale first.** 512 px on the long side changes the palette by about 2% (256 px by 6%, 64 px by half) and is 3 to 8 times faster; with `precision: 6` a photo takes about 20 ms.
 - **Use a few workers, not one per image.** The main entry runs one call at a time, so throughput comes from several `createWorker()`s (the [pool](performance.md#servers)). About four is the sweet spot; more mostly adds memory.
 - **Cache palettes, not clusterings:** 1,500 palettes are about half a megabyte of JSON, and 1,500 clusterings are 0.2 to 1 GB. Key the cache by the image's content hash, the library's version and your options (a bug fix in a minor release can change a palette: see [stability](stability.md)).
-- **A dominant colour** is the heaviest swatch of `buildSwatches(image, 5)` ([Heaviest first](#heaviest-first) has the one line, and why to keep `k` fixed). These colours are averages of regions, so they are muted: for vivid accents, a library built for them (node-vibrant, color-thief) suits better.
+- **A dominant colour** is the heaviest swatch of `clustering.getSwatches(5)` ([Heaviest first](#heaviest-first) has the one line, and why to keep `k` fixed). These colours are averages of regions, so they are muted: for vivid accents, a library built for them (node-vibrant, color-thief) suits better.
 
 ## Converting the output
 
-Palettes are flat RGB bytes, the compact form; each format an encoder or UI wants is a line or two away. Given a `palette` (and `weights` and `shares` from `buildSwatches`):
+Palettes are flat RGB bytes, the compact form; each format an encoder or UI wants is a line or two away. Given a `palette` (and `weights` and `shares` from `clustering.getSwatches(k)`):
 
 ```js
 // [[r, g, b], …]: what gifenc, fast-png, color-thief and libimagequant use
@@ -559,7 +560,7 @@ Palettes come in split order, which is what makes them nest, so the biggest colo
 **Swatches as objects, heaviest first.** The block stands alone: copy it as it is.
 
 ```js
-import { buildSwatches } from 'agglomerative-clustering';
+import { buildClustering } from 'agglomerative-clustering';
 
 // Swatches as objects, the largest share first: [{ color: [r, g, b], hex: '#rrggbb', share }, …]
 function rankSwatches({ palette, shares }) {
@@ -570,13 +571,13 @@ function rankSwatches({ palette, shares }) {
   }).sort((a, b) => b.share - a.share);   // equal shares keep split order
 }
 
-const ranked = rankSwatches(await buildSwatches(image, 8));   // clustering.getSwatches(k) works the same way
+const ranked = rankSwatches(await (await buildClustering(image)).getSwatches(8));
 ```
 
 In TypeScript:
 
 ```ts
-import { buildSwatches, type Swatches } from 'agglomerative-clustering';
+import { buildClustering, type Swatches } from 'agglomerative-clustering';
 
 function rankSwatches({ palette, shares }: Swatches) {
   return Array.from(shares, (share, i) => {
@@ -586,12 +587,12 @@ function rankSwatches({ palette, shares }: Swatches) {
   }).sort((a, b) => b.share - a.share);
 }
 
-const ranked = rankSwatches(await buildSwatches(image, 8));
+const ranked = rankSwatches(await (await buildClustering(image)).getSwatches(8));
 ```
 
-The ranked objects are plain arrays, strings and numbers, so `JSON.stringify(ranked)` writes them as you'd expect. `buildSwatches`' own result holds typed arrays, which `JSON.stringify` writes as objects keyed `"0"`, `"1"`, …
+The ranked objects are plain arrays, strings and numbers, so `JSON.stringify(ranked)` writes them as you'd expect. A swatches result itself holds typed arrays, which `JSON.stringify` writes as objects keyed `"0"`, `"1"`, …
 
-**A dominant colour** is the first of those: `rankSwatches(await buildSwatches(image, 5))[0]`. It depends on `k` as much as on the image. The heaviest swatch is whichever region the cut hasn't split yet, so asking for 8 colours instead of 5 changed it by more than ΔE 10 on 11 of 24 Kodak photos. <!-- bench/spikes/swatch-helpers/measure.mjs, results.txt --> Pick one `k` and keep it. And for vivid accent colours, rather than the area-weighted averages these are, see [Picking colours from swatches](#picking-colours-from-swatches).
+**A dominant colour** is the first of those: `rankSwatches(await clustering.getSwatches(5))[0]`. It depends on `k` as much as on the image. The heaviest swatch is whichever region the cut hasn't split yet, so asking for 8 colours instead of 5 changed it by more than ΔE 10 on 11 of 24 Kodak photos. <!-- bench/spikes/swatch-helpers/measure.mjs, results.txt --> Pick one `k` and keep it. And for vivid accent colours, rather than the area-weighted averages these are, see [Picking colours from swatches](#picking-colours-from-swatches).
 
 **A ranked palette to map with** must stay a `Palette`. Plain bytes are matched in RGB, so an OKLab palette rebuilt as a bare `Uint8Array` would quietly map in the wrong space. `new Palette(bytes, colorSpace)` keeps it:
 
@@ -615,21 +616,23 @@ const result = await quantizeToIndices(image, rankPalette(await clustering.getSw
 // By pixels mapped, which can differ (most of all with dithering): count each entry's pixels, sort, and renumber.
 // The transparent entry, if there is one, stays last, so `transparentIndex` and `colors` keep their meaning.
 function rankIndices(result) {
-  const { palette, colors, indices } = result;
+  const { entries, colors, indices } = result;
   const n = colors.length / 3;                                                       // the colour entries
-  const used = new Uint32Array(palette.length / 3);
+  const used = new Uint32Array(entries.length / 3);
   for (let p = 0; p < indices.length; p++) {used[indices[p]]++;}
   const byUse = Array.from({ length: n }, (_, i) => i).sort((a, b) => used[b] - used[a]);   // old index of the 1st, 2nd, …
   const rank = Uint32Array.from(used.keys());
-  const ranked = Uint8Array.from(palette);
+  const ranked = Uint8Array.from(entries);
   byUse.forEach((old, position) => {
     rank[old] = position;
-    ranked.set(palette.subarray(3 * old, 3 * old + 3), 3 * position);
+    ranked.set(entries.subarray(3 * old, 3 * old + 3), 3 * position);
   });
   const rankedIndices = indices.slice();                                             // same typed-array type as `indices`
   for (let p = 0; p < indices.length; p++) {rankedIndices[p] = rank[indices[p]];}
-  // The rest of the result (indexBits, transparentIndex, width, height) carries over.
-  return { ...result, palette: new Palette(ranked, palette.colorSpace), colors: new Palette(ranked.subarray(0, 3 * n), palette.colorSpace),
+  // The rest of the result (indexBits, transparentIndex, width, height) carries over. `palette` is `entries` under the
+  // name 4.x also gives it, so it is replaced too.
+  const rankedEntries = new Palette(ranked, entries.colorSpace);
+  return { ...result, entries: rankedEntries, palette: rankedEntries, colors: new Palette(ranked.subarray(0, 3 * n), entries.colorSpace),
     indices: rankedIndices };
 }
 ```
@@ -641,12 +644,12 @@ The renumbering takes about 40 ms for a 12-megapixel image with 8-bit indices. <
 The library answers which colours an image has and how much of each; choosing among them (a vivid accent, text that contrasts with a background) is colour arithmetic that a colour library already does well. With [culori](https://culorijs.org/):
 
 ```js
-// Paste below rankSwatches from "Heaviest first", which imports buildSwatches.
+// Paste below rankSwatches from "Heaviest first", which imports buildClustering.
 import { converter, wcagContrast } from 'culori';
 
 const oklch = converter('oklch');
 // The ranked swatches with each colour's OKLCh added: l (0-1), c (chroma), h (hue)
-const swatches = rankSwatches(await buildSwatches(image, 12)).map((s) => ({ ...s, ...oklch(s.hex) }));
+const swatches = rankSwatches(await (await buildClustering(image)).getSwatches(12)).map((s) => ({ ...s, ...oklch(s.hex) }));
 
 const background = swatches[0];
 // The most colourful swatch that covers at least 2% of the image, as an accent
@@ -666,7 +669,7 @@ import { quantizeToIndices } from 'agglomerative-clustering';
 
 // Straight bytes from a premultiplied 'rgba' or 'bgra' image, mapped to k colours, in the input's channel order.
 async function toStraight(image, k, options) {
-  const { indices, palette } = await quantizeToIndices(image, k, options);   // indexed output is straight
+  const { indices, entries: palette } = await quantizeToIndices(image, k, options);   // indexed output is straight
   const { data, format } = image;
   const [red, blue] = format === 'bgra' ? [2, 0] : [0, 2];                  // the palette is RGB
   const out = new Uint8ClampedArray(data.length);                           // same layout as the input
@@ -686,7 +689,7 @@ For an RGBA destination (`new ImageData`, a PNG encoder) from either input forma
 
 ```js
 async function toStraightRgba(image, k, options) {
-  const { indices, palette } = await quantizeToIndices(image, k, options);
+  const { indices, entries: palette } = await quantizeToIndices(image, k, options);
   const out = new Uint8ClampedArray(indices.length * 4);                    // always RGBA
   for (let i = 0, o = 0; i < indices.length; i++, o += 4) {
     const s = indices[i] * 3;
@@ -711,10 +714,10 @@ This library takes **decoded pixels**, not files, URLs or image elements: decode
 
 | You used | Use | Notes |
 |---|---|---|
-| color-thief `getColor(image)` | `rankSwatches(await buildSwatches(image, 5, { precision: 6 }))[0].color` ([Heaviest first](#heaviest-first)) | The heaviest cluster's average colour. |
+| color-thief `getColor(image)` | `rankSwatches(await (await buildClustering(image, { precision: 6 })).getSwatches(5))[0].color` ([Heaviest first](#heaviest-first)) | The heaviest cluster's average colour. |
 | color-thief `getPalette(image, n)` | `buildPalette(image, n, { precision: 6 })` | Flat bytes; `[[r, g, b], …]` is one line ([Converting the output](#converting-the-output)). |
-| get-image-colors | `rankSwatches(await buildSwatches(image, n))` ([Heaviest first](#heaviest-first)) | Objects with `hex` and `share`, most-used first. |
-| node-vibrant's named swatches (Vibrant, Muted, …) | `buildSwatches(image, 16)`, then choose by saturation and lightness yourself ([Picking colours from swatches](#picking-colours-from-swatches)) | There are no named roles: these colours are averages, more muted than node-vibrant's picks. |
+| get-image-colors | `rankSwatches(await (await buildClustering(image)).getSwatches(n))` ([Heaviest first](#heaviest-first)) | Objects with `hex` and `share`, most-used first. |
+| node-vibrant's named swatches (Vibrant, Muted, …) | `(await buildClustering(image)).getSwatches(16)`, then choose by saturation and lightness yourself ([Picking colours from swatches](#picking-colours-from-swatches)) | There are no named roles: these colours are averages, more muted than node-vibrant's picks. |
 | image-q `buildPalette` and `applyPalette` | `quantize(image, k, { dither })`, or `buildPalette` then `quantize(image, palette)` | Same idea, one call; `quantizeToIndices` for indexed output. |
 
 - **Expect different colours.** The palettes are the ones with the least error, not the most vivid or the most frequent, so they won't match what you had (a mean ΔE2000 of 12 to 14 between matched colours, against color-thief, get-image-colors and node-vibrant, in testing).

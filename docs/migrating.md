@@ -2,6 +2,58 @@
 
 Upgrading from an earlier major version, and replacing names deprecated along the way. The full list of changes in every release is in the [CHANGELOG](../CHANGELOG.md).
 
+## Preparing for 5.0
+
+5.0 is being designed now (ROADMAP "5.0"). What it removes is marked `@deprecated` from 4.5.0 and keeps working, unchanged, through 4.x; there are no warnings at run time. Editors strike through each deprecated call, name and field. Moving each one now makes the upgrade a version bump.
+
+**What the editor marks, and what to use instead.** Calls are marked when they pass something 5.0 won't take (an overload is deprecated, not the function), so a call that passes an options object held in a variable isn't marked even if the object holds `width` or `colorSpace`; an image typed as the union `ImageLike`, or as `RawImage` (whose `width` is optional), is marked, since 5.0 needs the size: type the image with its size (a wrapper can take `ImageData | (RawImage & { width: number; height: number })`).
+
+| Deprecated | Use instead |
+|---|---|
+| A bare `Uint8Array` as an image | `{ data, format: 'rgba', width, height }` |
+| An image object without `width` and `height` | the same object with both |
+| The `width` option | `width` on the image object |
+| `colorSpace` with a palette (`quantize(image, palette, { colorSpace })`, the same in `quantizeToIndices`, `clustering.quantize*`, the handles) | give the palette its space: `new Palette(bytes, 'oklab')`. With a count, `colorSpace` stays: it is the space the image is clustered in. |
+| `buildSwatches(image, k, options)` | `(await buildClustering(image, options)).getSwatches(k)`, the same swatches. On the worker entry, keep `buildSwatches` until 5.0 if you load only the worker entry: in 4.x the cut needs the main entry on the calling thread. |
+| `clustering.quantize(image, k, options)` | `quantize(image, await clustering.getPalette(k), options)`, the same output |
+| `clustering.quantizeToIndices(image, k, options)` | `quantizeToIndicesFrom` below, the same output; or cut `k - 1` and pass `transparent`, as 5.0 will (one colour fewer on opaque images) |
+| `result.palette` of `quantizeToIndices` | `result.entries`, the same bytes. In 5.0 `palette` means the colours without the transparent entry, so an encoder still reading `palette` would lose that entry without an error. Code that rebuilds a result (`{ ...result, palette: ranked }`) sets `entries` too, or the two disagree. |
+| `result.colors` | nothing yet: it is renamed `palette` in 5.0. Move `palette` to `entries` first, then this. |
+| `worker.cluster`, `worker.load`, `ClusteringHandle`, `LoadedClusteringHandle` | nothing yet: 4.x has no way to cut in a worker without a handle, so keep them there. 5.0's worker calls take the image and a palette. The nearest without a handle is `worker.buildClustering(image)`, cut on the calling thread with `clustering.getPalette(k)` (main entry needed), then `worker.quantize(image, palette)`, which sends the image each time. |
+| `clustering.chooseFrom(palette, k)` | nothing yet: `chooseFrom(clustering, palette, k)` in 5.0 |
+| `new Palette(length)`, `new Palette()` | `new Palette(bytes)`; `new Palette(new Uint8Array(3 * n))` for zeros |
+| `new Clustering(array)` from a plain array or `Uint8ClampedArray`, `new Clustering(buffer, offset, length)` | `new Clustering(new Uint8Array(...))` |
+| The types `MappingIndexOptions` and `CancelOptions` | `MappingOptions & IndexOptions` (what it names) for the first; `ProgressOptions` for the second |
+
+`clustering.quantizeToIndices(image, k)` counts the transparent entry in `k` only when the image has a pixel below the cutoff, which takes a look at the pixels. This function does the same and gives the same result. Pass `transparent` in the options when you know the cutoff: it then skips reading the clustering's error curve (about 24 ms for a clustering of a million colours):
+
+```js
+import { quantizeToIndices } from 'agglomerative-clustering';
+
+// What clustering.quantizeToIndices(image, k, options) gives. The cutoff is the clustering's unless options name one
+// (a 2.x clustering records none: pass transparent yourself).
+async function quantizeToIndicesFrom(clustering, image, k, options = {}) {
+    const format = image.format ?? 'rgba';                // ImageData and bare arrays are RGBA
+    const data = image.data ?? image;                     // a bare array is its own pixels
+    const hasAlpha = format === 'rgba' || format === 'bgra';
+    const cutoff = options.transparent ?? (await clustering.getClusteringInfo()).transparent;
+    const level = cutoff === true ? 128 : cutoff || 0;
+    let below = false;
+    for (let i = 3; hasAlpha && level && !below && i < data.length; i += 4) {below = data[i] < level;}
+    const palette = await clustering.getPalette(below ? Math.max(1, k - 1) : k);
+    return quantizeToIndices(image, palette, hasAlpha ? { ...options, transparent: cutoff } : options);
+}
+```
+
+**What the types can't mark.** These change in 5.0 with no name to strike through:
+
+- `Palette` and `Clustering` become classes with a `.bytes` field instead of `Uint8Array`s: code that writes one to a file, indexes it or passes it to an encoder will read `.bytes`.
+- The cuts (`getPalette`, `getSwatches`, `getClusteringInfo`) become synchronous: `await clustering.getPalette(k)` keeps working; `.then` on it doesn't.
+- The error code `'invalid-handle'` goes with the handles: a `switch` over error codes drops that branch.
+- Every `init()` call settles when the module is ready, whichever call started the load.
+- An `IndexedImage` always has `width` and `height`, since every image does.
+- On a page's main thread, calls run in slices by default, so they don't block the page, and sliced calls run one at a time in call order.
+
 ## From 3.x to 4.0
 
 4.0 was built in two parts, and both are in: premultiplied input, an image object that rejects keys it doesn't know, and result types that keep the input's (part 1); the removal of the deprecated names, and errors where 3.x warned or ignored a mistake (part 2). The removed names are in [Removed names](#removed-names-34-and-38-deprecations) below. Output for every input that still works is unchanged: palettes, weights and mapped images are the same as 3.8's. What can affect any code, whatever it passes: a bare `Uint8Array` that looks like RGB or grey, `transparent` on a format with no alpha, the removed names, a worker script from another version, and Node 22.12+. The type items (a reused variable, `interface X extends RawImage`, the `data` type) and the unknown-key and `premultiplied` items are costs for code that passes `{ data, format }` objects.

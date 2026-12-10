@@ -401,7 +401,8 @@ const unpackIndices = (output, image, colorSpace) => {
     new Uint8Array(indices.buffer).set(output.subarray(start));
     // `colors` is the palette without the transparent entry, ready to map with again (the entry is black and takes no part in matching)
     const colors = transparent < 0 ? palette : markPalette(palette.slice(0, 3 * transparent), colorSpace);
-    const result = {palette, colors, indices, indexBits: 8 * indexBytes, transparentIndex: transparent < 0 ? null : transparent};
+    // `entries` is `palette` under the name 5.0 gives it (where `palette` becomes the colours without the entry, `colors` here).
+    const result = {palette, entries: palette, colors, indices, indexBits: 8 * indexBytes, transparentIndex: transparent < 0 ? null : transparent};
     if (!isUint8Array(image)) {
         if (image.width !== undefined) {result.width = image.width;}
         if (image.height !== undefined) {result.height = image.height;}

@@ -3,8 +3,8 @@
 /// <reference lib="esnext.disposable" />
 
 import type {
-    ImageLike, RawImage, ClusteringOptions, MappingOptions, QuantizeOptions, QuantizeIndexOptions, MappingIndexOptions,
-    IndexedImage, ClusteringInfo, InitOptions, ImageResult, PaletteLike, Swatches, ChooseOptions, PaletteChoice,
+    ImageLike, RawImage, PlatformImageData, ClusteringOptions, MappingOptions, QuantizeOptions, QuantizeIndexOptions, MappingIndexOptions,
+    IndexOptions, IndexedImage, ClusteringInfo, InitOptions, ImageResult, PaletteLike, Swatches, ChooseOptions, PaletteChoice,
 } from './index.js';
 import type { Palette, Clustering } from './index.js';
 
@@ -13,7 +13,7 @@ export { Palette } from './index.js';
 
 /**
  * The same class as the main entry's `Clustering`. Its methods run on the calling thread and need the main entry imported
- * there; off the thread, use `worker.load(clustering)` or `cluster()`.
+ * there; off the thread, use `worker.load(clustering)` or `cluster()` (both deprecated: 5.0 cuts in JavaScript on any thread).
  */
 export { Clustering } from './index.js';
 
@@ -36,6 +36,18 @@ export type {
     ImageFormat, RawImage, ImageLike, PaletteLike, PlatformImageData, ImageResult, WasmModule, ColorSpace, AlphaMode, DitherMethod, DitherOptions, DitherSteps, ClusteringOptions, MappingOptions, QuantizeOptions,
     ErrorCode, ErrorArgument, CodedError, InitOptions, ProgressOptions, CancelOptions, IndexOptions, QuantizeIndexOptions, MappingIndexOptions, IndexedImage, ClusteringInfo, Swatches, ChooseOptions, PaletteChoice,
 } from './index.js';
+
+// The image and options of the overloads that aren't deprecated, as in the main entry: what 5.0 takes. Internal.
+/** An image as 5.0 takes it: `ImageData`, or a `RawImage` with `width` and `height`. Internal. */
+type SizedImage = PlatformImageData | (RawImage & { width: number; height: number });
+/** `QuantizeOptions` without `width`. Internal. */
+type CountOptions = Omit<QuantizeOptions, 'width'>;
+/** `QuantizeIndexOptions` without `width`. Internal. */
+type CountIndexOptions = Omit<QuantizeIndexOptions, 'width'>;
+/** `MappingOptions` without `colorSpace` and `width`: a palette says where it matches. Internal. */
+type PaletteMapOptions = Omit<MappingOptions, 'colorSpace' | 'width'>;
+/** `MappingIndexOptions` without `colorSpace` and `width`. Internal. */
+type PaletteIndexMapOptions = Omit<MappingOptions & IndexOptions, 'colorSpace' | 'width'>;
 
 /** Options for `createWorker`. */
 export interface WorkerOptions {
@@ -66,7 +78,13 @@ export interface SharedInitOptions extends InitOptions {
     script?: string | URL | undefined;
 }
 
-/** An image and its clustering, kept in the worker so re-cutting and re-mapping them copies nothing across. */
+/**
+ * An image and its clustering, kept in the worker so re-cutting and re-mapping them copies nothing across.
+ *
+ * @deprecated Removed in 5.0, where worker calls take the image and a palette, with no handles. 4.x has no way to cut in a worker without one, so keep using
+ *     it there; the nearest without a handle is `worker.buildClustering(image)`, cut on the calling thread with `clustering.getPalette(k)` (main
+ *     entry needed), then `worker.quantize(image, palette)`, which sends the image each time.
+ */
 export interface ClusteringHandle<Image extends ImageLike = ImageLike> {
     getClustering(): Promise<Clustering>;
     /** The k-colour palette of the clustering. */
@@ -97,6 +115,11 @@ export interface ClusteringHandle<Image extends ImageLike = ImageLike> {
  * A stored clustering, kept in the worker (from `worker.load`): cut it and map images with it without sending it again.
  * It holds no image, so the mapping methods take the image, then k (`cluster` keeps the image and maps it with `quantize(k)`).
  * There is no `getClustering()`: you passed the clustering in and still have it.
+ *
+ * @deprecated Removed in 5.0, where cuts of a `Clustering` run in JavaScript on any thread and worker calls take a palette.
+ *     4.x has no way to cut in a worker without one, so keep using
+ *     it there; the nearest without a handle is `worker.buildClustering(image)`, cut on the calling thread with `clustering.getPalette(k)` (main
+ *     entry needed), then `worker.quantize(image, palette)`, which sends the image each time.
  */
 export interface LoadedClusteringHandle {
     /** The k-colour palette of the clustering. */
@@ -129,15 +152,28 @@ export interface AgglomerativeWorker {
      */
     init(options?: InitOptions): Promise<void>;
     /** The main entry's `buildClustering`, run in this worker. */
+    buildClustering(image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
+    /** @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`. */
     buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
     /** The main entry's `buildPalette`, run in this worker. */
+    buildPalette(image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
+    /** @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`. */
     buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
-    /** The main entry's `buildSwatches`, run in this worker. */
+    /**
+     * The main entry's `buildSwatches`, run in this worker.
+     *
+     * @deprecated Removed in 5.0, where `worker.buildClustering(image)` and then `clustering.getSwatches(k)` run anywhere. In
+     *     4.x that cut needs the main entry loaded on the calling thread, so keep this call until 5.0 if you use only the worker entry.
+     */
     buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Swatches>;
     /** The main entry's `quantize`, run in this worker: with a number of colours, a palette (since 4.4.0), or either. */
     quantize: {
+        <Image extends SizedImage>(image: Image, k: number, options?: CountOptions): Promise<ImageResult<Image>>;
+        <Image extends SizedImage>(image: Image, palette: PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<Image>>;
+        <Image extends SizedImage>(image: Image, colors: number | PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<Image>>;
+        /** @deprecated 5.0 takes an image with its size (`{ data, format, width, height }` or an `ImageData`) and has no `width` option. */
         <Image extends ImageLike>(image: Image, k: number, options?: QuantizeOptions): Promise<ImageResult<Image>>;
-        <Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
+        /** @deprecated 5.0 takes an image with its size, has no `width` option, and matches in the palette's own space: `new Palette(bytes, space)` instead of `colorSpace`. */
         <Image extends ImageLike>(image: Image, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
     };
     /**
@@ -148,8 +184,12 @@ export interface AgglomerativeWorker {
     quantizeWithPalette<Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
     /** The main entry's `quantizeToIndices`, run in this worker: with a number of colours, a palette (since 4.4.0), or either. */
     quantizeToIndices: {
+        (image: SizedImage, k: number, options?: CountIndexOptions): Promise<IndexedImage>;
+        (image: SizedImage, palette: PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
+        (image: SizedImage, colors: number | PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
+        /** @deprecated 5.0 takes an image with its size (`{ data, format, width, height }` or an `ImageData`) and has no `width` option. */
         (image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
-        (image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+        /** @deprecated 5.0 takes an image with its size, has no `width` option, and matches in the palette's own space: `new Palette(bytes, space)` instead of `colorSpace`. */
         (image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
     };
     /**
@@ -158,11 +198,19 @@ export interface AgglomerativeWorker {
      * @deprecated Use `quantizeToIndices(image, palette, options)` (since 4.4.0); removed in 5.0.
      */
     quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
-    /** Clusters `image` and keeps it, with its clustering, in the worker. */
+    /**
+     * Clusters `image` and keeps it, with its clustering, in the worker.
+     *
+     * @deprecated Removed in 5.0 with the handles (see `ClusteringHandle`), where worker calls take the image and a palette. 4.x
+     *     has no way to cut in a worker without a handle, so keep using it there.
+     */
     cluster<Image extends ImageLike>(image: Image, options?: ClusteringOptions): Promise<ClusteringHandle<ImageResult<Image>>>;
     /**
      * Keeps a stored clustering in the worker and gives a handle for cutting it and mapping images with it. The bytes are
      * checked and taken at the call (copied, or moved with `transfer: true`), so you may change the array at once.
+     *
+     * @deprecated Removed in 5.0 with the handles (see `LoadedClusteringHandle`), where a clustering cuts on any thread. 4.x
+     *     has no way to cut in a worker without a handle, so keep using it there.
      */
     load(clustering: Clustering | Uint8Array): Promise<LoadedClusteringHandle>;
     /** Stops the worker. Calls still waiting are rejected, and later calls fail. */
@@ -193,7 +241,12 @@ export function init(options?: SharedInitOptions): Promise<void>;
 export const buildClustering: AgglomerativeWorker['buildClustering'];
 /** The main entry's `buildPalette`, run in the shared worker (see `createWorker` for a worker of your own). */
 export const buildPalette: AgglomerativeWorker['buildPalette'];
-/** The main entry's `buildSwatches`, run in the shared worker (see `createWorker` for a worker of your own). */
+/**
+ * The main entry's `buildSwatches`, run in the shared worker (see `createWorker` for a worker of your own).
+ *
+ * @deprecated Removed in 5.0, where `buildClustering(image)` and then `clustering.getSwatches(k)` run anywhere. In 4.x that
+ *     cut needs the main entry loaded on the calling thread, so keep this call until 5.0 if you use only the worker entry.
+ */
 export const buildSwatches: AgglomerativeWorker['buildSwatches'];
 /** The main entry's `quantize`, run in the shared worker (see `createWorker` for a worker of your own). */
 export const quantize: AgglomerativeWorker['quantize'];

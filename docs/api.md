@@ -11,6 +11,7 @@ Both entries, `agglomerative-clustering` and `agglomerative-clustering/worker`, 
 - [Worker entry](#worker-entry)
 - [TypeScript](#typescript)
 - [Functions](#functions)
+- [Deprecated in 4.x](#deprecated-in-4x)
 
 ## Terms
 
@@ -19,7 +20,7 @@ Both entries, `agglomerative-clustering` and `agglomerative-clustering/worker`, 
 - **k**: the most palette entries in what you get back, in every function. A flat palette has no transparent entry, so its entries are all colours; in indexed output with `transparent`, the transparent entry is one of the `k`, so `256` is the most a GIF holds. Fewer come back when the image has fewer distinct colours. The one exception: indexed output always keeps a colour for the visible pixels, so `k = 1` with a transparent entry gives 2.
 - **split order**: palettes come out so that the palette for `k + 1` is the one for `k` with one colour split in two. Entries keep their place as `k` grows, but the palette is not sorted by share.
 - **build… and get…**: a name says how much work a call does. `build…` clusters an image; `get…` reads or cuts what a clustering or a worker handle already holds, so `buildPalette(image, k)` takes tens of milliseconds for a photo and `clustering.getPalette(k)` well under one. `quantize…` maps pixels, and may cluster first.
-- **clustering and mapping**: "clustering" functions build a clustering (`buildClustering`, `buildPalette`, `buildSwatches`, `quantize`, `quantizeToIndices`); "mapping" functions map pixels to a palette (`quantize`, `clustering.quantize`, and the indexed versions). `quantize(image, k)` does both and takes both sets of options; `quantize(image, palette)` only maps, and takes the mapping options.
+- **clustering and mapping**: "clustering" functions build a clustering (`buildClustering`, `buildPalette`, `buildSwatches`, `quantize`, `quantizeToIndices`); "mapping" functions map pixels to a palette (`quantize(image, palette)`, `clustering.quantize`, and the indexed versions). `quantize(image, k)` does both and takes both sets of options; `quantize(image, palette)` only maps, and takes the mapping options.
 
 ### Naming
 
@@ -27,18 +28,18 @@ The verb says how much work a call does. `build…` clusters an image (tens of m
 
 A clustering you hold has **methods** that take the colours from it, and `quantize` and `quantizeToIndices` take colours you supply in place of `k` (the `…WithPalette` functions, deprecated since 4.4.0, do the same); with neither, the image is clustered for you. `buildClustering` builds a clustering, and `init` loads the WebAssembly module (optional).
 
-**Where to call them.** On the main thread, or in a Node script, use the methods: they are the shortest way to cut one clustering many times. **Off the thread, use a handle**: `worker.cluster(image)` keeps an image and its clustering in the worker, and `worker.load(clustering)` keeps a stored clustering (`await using loaded = await worker.load(stored)`, then `loaded.getPalette(k)` and `loaded.quantize(image, k)`). The methods always run on the thread that calls them, with the main entry, and reject with `wasm-load-failed` where only the worker entry is imported.
+**Where to call them.** On the main thread, or in a Node script, use the methods: they are the shortest way to cut one clustering many times. **Off the thread, use a handle**: `worker.cluster(image)` keeps an image and its clustering in the worker, and `worker.load(clustering)` keeps a stored clustering (`await using loaded = await worker.load(stored)`, then `loaded.getPalette(k)` and `loaded.quantize(image, k)`). Handles are deprecated since 4.5.0 and still the only way in 4.x to cut a clustering in a worker: 5.0 cuts it on any thread, with no handle ([Preparing for 5.0](migrating.md#preparing-for-50)). The methods always run on the thread that calls them, with the main entry, and reject with `wasm-load-failed` where only the worker entry is imported.
 
 ## Input
 
-Input is decoded pixels: a bare `Uint8Array` of RGBA bytes, an `ImageData`, or `{ data, format, width?, height? }`. BGRA suits Electron's `nativeImage` and Windows bitmaps, and the `x` formats suit buffers whose fourth byte isn't alpha (GDI screenshots, WebCodecs `'BGRX'`, ffmpeg `bgr0`). To start from a PNG, JPEG, WebP or GIF file, decode it first ([Decoding image files](guides.md#decoding-image-files)). Every function that takes an image accepts:
+Input is decoded pixels: an `ImageData`, or `{ data, format, width, height }` (a bare `Uint8Array` of RGBA bytes, and an image object without `width` and `height`, still work, deprecated since 4.5.0: 5.0 needs the size). BGRA suits Electron's `nativeImage` and Windows bitmaps, and the `x` formats suit buffers whose fourth byte isn't alpha (GDI screenshots, WebCodecs `'BGRX'`, ffmpeg `bgr0`). To start from a PNG, JPEG, WebP or GIF file, decode it first ([Decoding image files](guides.md#decoding-image-files)). Every function that takes an image accepts:
 
 ```ts
-Uint8Array                                   // raw RGBA bytes
+Uint8Array                                   // raw RGBA bytes (deprecated since 4.5.0)
 ImageData                                    // from a canvas: always RGBA, width included
 { data: Uint8Array | Uint8ClampedArray,      // explicit format, for other layouts or clamped arrays
   format: 'rgb' | 'rgba' | 'bgra' | 'rgbx' | 'bgrx',
-  width?: number, height?: number,           // optional: used for dithering, copied to results
+  width?: number, height?: number,           // used for dithering, copied to results; optional, deprecated without them since 4.5.0
   premultiplied?: boolean }                  // 'rgba' and 'bgra' only: the colours are premultiplied by alpha
 ```
 
@@ -84,9 +85,9 @@ A wrong channel order can't be detected: red and blue come out swapped (orange a
 - **For straight pixels out of a premultiplied source** (an `ImageData`, a PNG encoder), use the recipe in the guides, [Straight pixels from a premultiplied source](guides.md#straight-pixels-from-a-premultiplied-source): map to indices and write each pixel's palette colour with the input's alpha. Don't un-premultiply the mapped output: the rounding happens twice, and a 16-colour result came back with 1,171 colours, with errors up to 120 per channel below alpha 16. <!-- bench/spikes/premultiplied-straight/recipes.mjs → results.txt -->
 - **In Node, sharp** can undo the multiplication itself: `await sharp(data, { raw: { width, height, channels: 4, premultiplied: true } }).raw().toBuffer()` gives straight pixels in the same channel order, which you pass without the flag.
 
-- **A bare `Uint8Array` is read as RGBA**, like `ImageData`, and one whose bytes look like RGB (3 per pixel), grey (1) or grey and alpha (2) is an `invalid-argument` error on `'image'` (3.x warned, once). RGB bytes passed bare would be misread, with no other error when their length happens to be a multiple of 4. Pass RGB as `{ data, format: 'rgb', width }`, or add an alpha channel (sharp's `.ensureAlpha()`); expand grey to RGBA (there is no grey format); and if the bytes really are RGBA, pass `{ data, format: 'rgba' }` to say so. <!-- bench/spikes/bare-rgb/measure.mjs → results.txt; bench/spikes/bare-grey/shipped.mjs → results-shipped.txt, results-cost.txt --> The check samples the bytes, so it costs well under a millisecond at any size. It was tested on 2,984 real RGBA images (photos, emoji, cutouts, grey images with alpha, dithered images, pixel art, premultiplied pixels) and flagged none. The check recognises RGB and grey from how the bytes look, so it misses some grey input (photos dithered to a few grey levels, flat or graphic grey whose changing pixels mostly come in runs of four equal bytes, which look exactly like RGBA, and some one-channel images): always pass grey expanded to RGBA. `ImageData` and `{ data, format }` are never inspected.
+- **A bare `Uint8Array` is read as RGBA**, like `ImageData`, and one whose bytes look like RGB (3 per pixel), grey (1) or grey and alpha (2) is an `invalid-argument` error on `'image'` (3.x warned, once). RGB bytes passed bare would be misread, with no other error when their length happens to be a multiple of 4. Pass RGB as `{ data, format: 'rgb', width, height }`, or add an alpha channel (sharp's `.ensureAlpha()`); expand grey to RGBA (there is no grey format); and if the bytes really are RGBA, pass `{ data, format: 'rgba', width, height }` to say so. <!-- bench/spikes/bare-rgb/measure.mjs → results.txt; bench/spikes/bare-grey/shipped.mjs → results-shipped.txt, results-cost.txt --> The check samples the bytes, so it costs well under a millisecond at any size. It was tested on 2,984 real RGBA images (photos, emoji, cutouts, grey images with alpha, dithered images, pixel art, premultiplied pixels) and flagged none. The check recognises RGB and grey from how the bytes look, so it misses some grey input (photos dithered to a few grey levels, flat or graphic grey whose changing pixels mostly come in runs of four equal bytes, which look exactly like RGBA, and some one-channel images): always pass grey expanded to RGBA. `ImageData` and `{ data, format }` are never inspected.
 - **Pixels are 8-bit sRGB**, straight alpha as `getImageData()` gives them, or premultiplied with `premultiplied: true` (above). Convert anything else first: 16-bit or floating-point pixels (16-bit PNGs, HDR) to 8 bits, and grey or grey-and-alpha pixels to RGBA; a grey buffer passed as it is gets misread, and the library rejects it when it sees one. Apply a photo's EXIF orientation and colour profile when decoding; the library doesn't read either. The recipes in [Decoding image files](guides.md#decoding-image-files) do all of this (sharp's `.rotate().ensureAlpha().raw()` in Node). An `ImageData` in another pixel format (Chromium's `pixelFormat: 'rgba-float16'`, skia-canvas's `colorType: 'bgra'` or `'gray8'`, or one whose `data` doesn't hold `width × height` RGBA pixels) is rejected with `invalid-argument`: ask for `getImageData(x, y, w, h, { pixelFormat: 'rgba-unorm8' })` (or skia-canvas's default `colorType`), or pass its data as `{ data, format }` in the format it holds.
-- **Image files are not pixels.** A bare `Uint8Array` that starts like a PNG, JPEG, GIF, WebP, BMP, TIFF, AVIF or HEIC file (from `fs.readFile` or `fetch`) is rejected with `invalid-argument` naming the format. Decode it first: `createImageBitmap` in a browser, sharp in Node, jsquash on edge runtimes ([Decoding image files](guides.md#decoding-image-files) has each). Only bare arrays are checked, so if raw pixels really do begin like a file header, pass `{ data, format: 'rgba' }`.
+- **Image files are not pixels.** A bare `Uint8Array` that starts like a PNG, JPEG, GIF, WebP, BMP, TIFF, AVIF or HEIC file (from `fs.readFile` or `fetch`) is rejected with `invalid-argument` naming the format. Decode it first: `createImageBitmap` in a browser, sharp in Node, jsquash on edge runtimes ([Decoding image files](guides.md#decoding-image-files) has each). Only bare arrays are checked, so if raw pixels really do begin like a file header, pass `{ data, format: 'rgba', width, height }`.
 
 ## Output
 
@@ -99,17 +100,17 @@ Every function that takes an image also takes an optional last argument of optio
 | Option | Applies to | Values | What it does |
 |---|---|---|---|
 | `precision` | clustering | `1`–`8`, default `8` | Groups colours that share their top `precision` bits per channel before clustering, at their mean colour. **`6` is about 3× faster on photos at practically the same quality** (−0.02 dB), and caps the work on images with huge numbers of colours. `5` is about 8× faster for a small loss. |
-| `colorSpace` | clustering and mapping | `'rgb'` (default), `'oklab'` | `'rgb'` minimises squared error in sRGB (the best PSNR); `'oklab'` clusters and matches in [OKLab](https://bottosson.github.io/posts/oklab/). Neither wins everywhere: see [Choosing a colour space](#choosing-a-colour-space). |
+| `colorSpace` | clustering and mapping | `'rgb'` (default), `'oklab'` | `'rgb'` minimises squared error in sRGB (the best PSNR); `'oklab'` clusters and matches in [OKLab](https://bottosson.github.io/posts/oklab/). Neither wins everywhere: see [Choosing a colour space](#choosing-a-colour-space). With a palette (a call that only maps) it is deprecated since 4.5.0: give the palette its space with `new Palette(bytes, 'oklab')`. |
 | `alpha` | clustering | `'weight'` (default), `'ignore'` | `'weight'` counts each RGBA or BGRA pixel in proportion to its opacity, so transparent pixels don't count (exact pixel counting for opaque images). `'ignore'` counts every pixel fully, as 1.x did. Clustering only: mapping and dithering still treat alpha-0 pixels as transparent, so for a buffer whose fourth byte isn't alpha use `'rgbx'` or `'bgrx'`. |
 | `transparent` | clustering; indexed output | `false` (default), `true`, or an alpha cutoff `1`–`255` | Pixels with alpha below the cutoff (128 for `true`) are left out of clustering and the rest count whole; indexed output gives them a transparent entry, counted in `k`. For GIFs and palette PNGs; see [Transparency](#transparency). With `'rgb'`, `'rgbx'` or `'bgrx'` input, `true` or a cutoff is an `invalid-argument` error (those formats have no alpha); `false` is accepted. |
 | `dither` | mapping | `false` (default), `true`, `0`–`1`, `'floyd-steinberg'`, `'atkinson'`, `'ordered'`, or `{ method, strength, steps }` | Dithering, which hides banding at low colour counts at a cost in per-pixel metrics such as PSNR. `true` or a strength from 0 to 1 is Floyd–Steinberg error diffusion; a method name picks another; the object form sets `strength` (0 to 1, default 1) and, for `'ordered'`, `steps` (2, 4, 8, 16, 32 or 64; default 64 for two colours, else 16). See [Choosing a dither method](#choosing-a-dither-method). Fully transparent pixels are left undithered, and with a strength of 0 no width is needed. |
-| `width` | mapping | integer | The image width, for dithering a `Uint8Array` or a `RawImage` without one. If the image has a width of its own, this must equal it. |
+| `width` | mapping | integer | The image width, for dithering a `Uint8Array` or a `RawImage` without one. If the image has a width of its own, this must equal it. Deprecated since 4.5.0: put `width` and `height` on the image. |
 | `signal` | any call with an image | an `AbortSignal` | Cancels the call; see [Cancelling and progress](#cancelling-and-progress). |
 | `onProgress` | any call with an image | `(fraction) => void` | Reports 0 to 1 as the call runs; see [Cancelling and progress](#cancelling-and-progress). |
 
 Pass an ordinary object. It is copied once before use (its enumerable properties, inherited ones included, so `Object.create(defaults)` works), and an unknown key is an error, including one that another function takes: an object with both `precision` and `dither` passed to `buildClustering` throws on `dither`. TypeScript doesn't catch that when the object is a variable typed `QuantizeOptions`, so give each call the options it takes, or keep one object per stage.
 
-**Option shapes.** An option is a plain value (a boolean, a number or a string) while it has one setting. An option with several settings, or with settings that apply to only some of its values, also takes an object, and its plain values stay valid as shorthands for that object: `dither: 'ordered'` is `dither: { method: 'ordered' }`. Unknown keys inside the object are an `invalid-argument` error, as unknown options are. Options that describe the image rather than how to process it (`width`) stay top-level, and so do `signal` and `onProgress`.
+**Option shapes.** An option is a plain value (a boolean, a number or a string) while it has one setting. An option with several settings, or with settings that apply to only some of its values, also takes an object, and its plain values stay valid as shorthands for that object: `dither: 'ordered'` is `dither: { method: 'ordered' }`. Unknown keys inside the object are an `invalid-argument` error, as unknown options are. `signal` and `onProgress` stay top-level.
 
 **Lists of names.** Every option whose value is one of a fixed set of names has that set exported as a frozen list, from both entries: [`colorSpaces`, `imageFormats`, `alphaModes`, `ditherMethods` and `ditherSteps`](#lists-of-names-colorspaces-imageformats-alphamodes-dithermethods-and-dithersteps), as `errorCodes` lists the error codes. Use them to build a choice in a form, or to turn a string from one into the option's type. A minor release can add a name to a list (a new image format, say), so code that must handle every name should take it from the list rather than spell the names out.
 
@@ -120,8 +121,8 @@ const palette = await buildPalette(photo, 128, { colorSpace: 'oklab', precision:
 // Retro look: 8 colours, dithered
 const retro = await quantize(imageData, 8, { dither: true });
 
-// Dithering a raw buffer needs its width
-const out = await quantize(rgbaBytes, 32, { dither: 0.8, width: 640 });
+// Raw bytes go with their format and size
+const out = await quantize({ data: rgbaBytes, format: 'rgba', width: 640, height: 480 }, 32, { dither: 0.8 });
 
 // A fixed pattern for animation frames, and a gentler one
 const frame = await quantize(frameData, palette, { dither: 'ordered' });
@@ -180,7 +181,7 @@ The function below, `ditherInLight`, mixes in linear light. It turns each colour
 Since those bytes measure light, the library's averaging becomes averaging light. The function hands back your inks as the palette, so the result is used as `quantizeToIndices(image, palette)`'s would be. It is code to copy into your project, not an export of the library:
 
 ```js
-// Dithers an RGBA image ({ data, width }, or ImageData) to `inks` (flat RGB values, like `eink` above), mixing colours
+// Dithers an RGBA image ({ data, width, height }, or ImageData) to `inks` (flat RGB values, like `eink` above), mixing colours
 // as light. Resolves like quantizeToIndices(image, inks, options): indices[i] is the entry of `inks` for
 // pixel i. It dithers with Floyd–Steinberg unless `options.dither` says otherwise.
 async function ditherInLight(image, inks, options = {}) {
@@ -204,13 +205,13 @@ async function ditherInLight(image, inks, options = {}) {
     }
     const palette = new Uint8ClampedArray(inks.length);
     for (let i = 0; i < inks.length; i += 3) {inLight(inks, palette, i);}
-    const result = await quantizeToIndices({ data, format: 'rgba', width: image.width }, new Uint8Array(palette), { dither: true, ...options });
-    result.palette.set(inks);   // the inks' own colours; with `transparent`, its entry stays after them
+    const result = await quantizeToIndices({ data, format: 'rgba', width: image.width, height: image.height }, new Uint8Array(palette), { dither: true, ...options });
+    result.entries.set(inks);   // the inks' own colours; with `transparent`, its entry stays after them
     return result;
 }
 
-const { indices } = await ditherInLight({ data, width }, eink);
-const ordered = await ditherInLight({ data, width }, eink, { dither: 'ordered' });
+const { indices } = await ditherInLight({ data, width, height }, eink);
+const ordered = await ditherInLight({ data, width, height }, eink, { dither: 'ordered' });
 ```
 
 Measured in light (CIEDE2000 after a slight blur in linear light, mean over the 24 Kodak photos), against dithering the sRGB values:
@@ -250,7 +251,7 @@ The palettes and clusterings this library returns are ordinary `Uint8Array`s wit
 - **A clustering can't be passed as a palette**, or the other way round. TypeScript rejects it, and at run time it throws (`invalid-argument` or `invalid-clustering`), with no guessing about bytes.
 - **`new Palette(bytes, colorSpace)` and `new Clustering(bytes)` give bytes their type back**, and check them: `new Palette([300, 0, 0])` throws rather than wrapping 300 to 44, and `new Clustering(bytes)` throws `invalid-clustering` unless they are one. The functions still accept a clustering as plain bytes, so stored clusterings keep working in JavaScript; TypeScript wants the constructor.
 - **A clustering is checked before it is used.** Clusterings carry a checksum, so stored bytes that came back damaged (truncated, a changed byte, a lossy base64 round trip) are reported as `invalid-clustering` rather than cut into a wrong palette. It is checked the first time an array is used, so bytes changed in place after that aren't caught. Clusterings from 2.x have no checksum. It catches accidents, not tampering (anyone can recompute it): a clustering or palette from an untrusted user can't crash the library or make it hang, but it can describe any palette it likes.
-- **A clustering has [methods](#clustering-methods)** for cutting and mapping it: `clustering.getPalette(k)`, `clustering.quantize(image, k)` and the rest.
+- **A clustering has [methods](#clustering-methods)** for cutting it: `clustering.getPalette(k)`, `clustering.getSwatches(k)` and the rest.
 
 ```js
 import { Clustering, Palette } from 'agglomerative-clustering';
@@ -282,12 +283,12 @@ const restored = new Palette(bytes, colorSpace);   // maps exactly as the palett
 A `Clustering` has methods for the cluster-once workflow: cut it to a palette, read what it holds, map an image with it. They run on the calling thread with the main entry; off it, a loaded handle (`worker.load(clustering)`) has the same methods. The receiver is checked first, as it is written first. Three messages name the method, because the mistake is in how it was called: a method called without its clustering, `clustering.quantize(16)` (the image goes first), and options passed to a cut.
 
 ```js
-import { buildClustering, Clustering } from 'agglomerative-clustering';
+import { buildClustering, Clustering, quantize } from 'agglomerative-clustering';
 
 const clustering = await buildClustering(image, { colorSpace: 'oklab' });   // the expensive step, done once
 const palette = await clustering.getPalette(8);                            // well under a millisecond, for any k
 const { explained } = await clustering.getClusteringInfo();
-const reduced = await clustering.quantize(image, 16, { dither: 'atkinson' });
+const reduced = await quantize(image, await clustering.getPalette(16), { dither: 'atkinson' });
 
 const restored = new Clustering(await db.get('clustering'));               // stored bytes get the methods back
 ```
@@ -316,10 +317,14 @@ What a clustering holds: `{ formatVersion, colorSpace, precision, transparent, m
 ### `clustering.quantize(image, k, options?): Promise<the type of image>`
 Maps the image to the `k`-colour palette of the clustering you already have, matched in the clustering's colour space unless you name one. Returns the same kind of thing as `quantize`. It takes the image first, unlike a worker handle's `quantize(k)`, which maps the image it holds.
 
+**Deprecated** since 4.5.0, and removed in 5.0: use `quantize(image, await clustering.getPalette(k), options)`, which gives the same result. It keeps working through 4.x, without a warning.
+
 Options: `colorSpace` (defaults to the clustering's), `dither`, `width`, `signal`, `onProgress`.
 
 ### `clustering.quantizeToIndices(image, k, options?): Promise<IndexedImage>`
 The same as `quantizeToIndices`, from a clustering you already have. The default `transparent` is the cutoff the clustering was made with (`(await clustering.getClusteringInfo()).transparent`), so clustering and mapping agree unless you name another.
+
+**Deprecated** since 4.5.0, and removed in 5.0: cut and map with `quantizeToIndices(image, palette, options)`. The cut takes `k - 1` colours when the image has a pixel below the cutoff, so [Preparing for 5.0](migrating.md#preparing-for-50) has a function that gives the same result. It keeps working through 4.x, without a warning.
 
 Options: `colorSpace` (defaults to the clustering's), `dither`, `width`, `signal`, `onProgress`, `transparent`.
 
@@ -327,6 +332,8 @@ Options: `colorSpace` (defaults to the clustering's), `dither`, `width`, `signal
 Chooses the `k` entries of a fixed palette (the threads you own, the bricks in a set, the inks of a panel) that best represent the clustered image. It returns `{ indices, palette }`: `indices` are exactly `k` positions in the palette you gave, ascending and not ranked (count the mapped pixels for a legend), and `palette` holds those entries' colours in the same order, tagged `'rgb'` whatever space the search measured in, so `quantizeToIndicesWithPalette(image, result.palette)` maps in RGB and index `s` is entry `indices[s]`. The result is a good choice, not always the best one: it is a search (snap each cut of the clustering to its nearest entries, then swap entries in and out while that brings the image closer), the same as the guides' [fixed-palette recipe](guides.md#fixed-palettes-e-ink-thread-bricks), and it depends only on the clustering, the palette's bytes, `k` and `colorSpace`. It runs on the calling thread, with the main entry. An image with fewer colours than `k` still gets `k` entries, and an empty image gets the first `k`.
 
 `k` is a whole number from 1 to the palette's entry count. `colorSpace` is the space the search measures distance in, `'rgb'` unless you pass it: it does not follow the clustering's space, nor a `Palette`'s tag. `'oklab'` lowers the mean ΔE2000 but can grey out small vivid areas. There is no function form and no `onProgress`: the search takes 18 to 64 ms (86 ms at worst) for 12 to 40 of 584 to 1000 entries, and `signal` is checked between its passes. Time and memory grow with the palette's entry count (the search keeps an entries × 1024 table): for 12 to 40 of 4096 entries, 110 to 250 ms scoring in RGB and 168 to 304 ms in OKLab (471 ms at worst). It is sized for charts of up to a few thousand entries.<!-- bench/spikes/choose-from/speed.mjs → results-speed.txt -->
+
+**Deprecated** since 4.5.0: 5.0 makes it a function, `chooseFrom(clustering, palette, k, options?)`. Nothing replaces it in 4.x, so keep using it; it works unchanged through 4.x.
 
 Options: `colorSpace`, `signal`.
 
@@ -388,7 +395,7 @@ There are none. A 3.x release may warn about a call the next major version will 
 
 `agglomerative-clustering/worker` exports every function of the main entry, run in one shared worker started on first use, plus `terminate()`, which stops it (the next call starts a new one), and `createWorker(options?)`, which starts a worker of your own. A worker has every function as a method, plus:
 
-- **`cluster(image, options?)`** keeps the image and its clustering in the worker, behind a handle with `handle.getClustering()`, `handle.getPalette(k)`, `handle.getSwatches(k)`, `handle.getClusteringInfo()`, `handle.chooseFrom(palette, k, options?)` (the clustering method of the same name, run in the worker: `colorSpace` and `signal` only), `handle.quantize(k, options?)`, `handle.quantizeToIndices(k, options?)`, `handle.quantizeWithPalette(palette, options?)` and `handle.quantizeToIndicesWithPalette(palette, options?)`. A palette of plain bytes is matched in the handle's colour space, and `quantizeToIndices` uses the cutoff it was clustered with. Free it with `release()`, or declare it with `await using handle = await worker.cluster(image)`; a dropped handle is freed only when the garbage collector gets to it.
+- **`cluster(image, options?)`** keeps the image and its clustering in the worker, behind a handle with `handle.getClustering()`, `handle.getPalette(k)`, `handle.getSwatches(k)`, `handle.getClusteringInfo()`, `handle.chooseFrom(palette, k, options?)` (the clustering method of the same name, run in the worker: `colorSpace` and `signal` only), `handle.quantize(k, options?)`, `handle.quantizeToIndices(k, options?)`, `handle.quantizeWithPalette(palette, options?)` and `handle.quantizeToIndicesWithPalette(palette, options?)`. A palette of plain bytes is matched in the handle's colour space, and `quantizeToIndices` uses the cutoff it was clustered with. Free it with `release()`, or declare it with `await using handle = await worker.cluster(image)`; a dropped handle is freed only when the garbage collector gets to it. Deprecated since 4.5.0, with `load` and both handle types: 5.0's worker calls take the image and a palette ([Preparing for 5.0](migrating.md#preparing-for-50)).
 - **`load(clustering)`** keeps a stored clustering in the worker, behind a `LoadedClusteringHandle` with `loaded.getPalette(k)`, `loaded.getSwatches(k)`, `loaded.getClusteringInfo()`, `loaded.chooseFrom(palette, k, options?)`, `loaded.quantize(image, k, options?)` and `loaded.quantizeToIndices(image, k, options?)`. It holds no image, so the mapping methods take the one to map (and return its type), and it has no `loaded.getClustering()` (you passed the clustering in) and no `…WithPalette` methods (use `worker.quantizeWithPalette`). The clustering is checked and its bytes taken at the call, as for any argument. `signal` and `onProgress` work on the mapping methods. Free it with `release()`, or `await using loaded = await worker.load(clustering)`, which sends the clustering once instead of with every call.
 
   The two kinds of handle differ in what they keep, and so in how they map:
@@ -428,7 +435,7 @@ Both entries ship declarations, checked in CI under strict mode with `nodenext` 
 ## Functions
 
 ### `buildClustering(image, options?): Promise<Clustering>`
-Builds the colour hierarchy for an image. Cut it with its [methods](#clustering-methods) (`clustering.getPalette(k)`, `clustering.quantize(image, k)`) to get any number of palettes without clustering again. In the worker entry, `buildClustering(image)` returns the clustering's bytes, as here; `worker.cluster(image)` instead keeps the image and its clustering in the worker and returns a handle.
+Builds the colour hierarchy for an image. Cut it with its [methods](#clustering-methods) (`clustering.getPalette(k)`, `clustering.getSwatches(k)`) to get any number of palettes without clustering again. In the worker entry, `buildClustering(image)` returns the clustering's bytes, as here; `worker.cluster(image)` instead keeps the image and its clustering in the worker and returns a handle.
 
 Options: `colorSpace`, `precision`, `alpha`, `transparent`, `signal`, `onProgress`.
 
@@ -443,7 +450,9 @@ A palette with how much of the image each colour covers, for swatches with perce
 - `weights` are pixels per colour. Fully transparent pixels count 0 and partly transparent ones in proportion to their opacity, as in clustering; with `alpha: 'ignore'` every pixel counts 1.
 - `shares` are the weights divided by their total, so they sum to 1.
 
-All three are empty for an image with no visible pixels, and `k` is a maximum, so lay swatches out from the arrays' length, not from `k`. It clusters the image each time: to try several sizes, use `buildClustering` once and `clustering.getSwatches(k)`. For hex strings and the largest share first, the guides' [Heaviest first](guides.md#heaviest-first) has a function to copy.
+All three are empty for an image with no visible pixels, and `k` is a maximum, so lay swatches out from the arrays' length, not from `k`. It clusters the image each time: to try several sizes, use `buildClustering` once and `clustering.getSwatches(k)`.
+
+**Deprecated** since 4.5.0, and removed in 5.0: use `(await buildClustering(image, options)).getSwatches(k)`, which gives the same swatches. On the worker entry alone, keep `buildSwatches` until 5.0 (a clustering's methods need the main entry on the calling thread in 4.x). It keeps working through 4.x, without a warning. For hex strings and the largest share first, the guides' [Heaviest first](guides.md#heaviest-first) has a function to copy.
 
 Options: `colorSpace`, `precision`, `alpha`, `transparent`, `signal`, `onProgress`.
 
@@ -469,20 +478,21 @@ Like `quantize`, but returns each pixel's palette index rather than its colour: 
 
 Options: `colorSpace`, `precision`, `alpha`, `transparent`, `dither`, `width`, `signal`, `onProgress`.
 
-The result is `{ palette, colors, indices, indexBits, transparentIndex }`, plus `width` and `height` when the input has them:
-- `palette`: the flat RGB bytes an encoder wants, including the transparent entry if there is one.
-- `colors`: the same without the transparent entry, to pass to `quantizeToIndices(image, colors)` for more images with these colours.
+The result is `{ entries, palette, colors, indices, indexBits, transparentIndex }`, plus `width` and `height` when the input has them:
+- `entries`: the flat RGB bytes an encoder wants, including the transparent entry if there is one (since 4.5.0).
+- `palette`: the same as `entries`. Deprecated since 4.5.0: in 5.0 `palette` means the colours without the transparent entry, so read `entries`.
+- `colors`: the colours without the transparent entry, to pass to `quantizeToIndices(image, colors)` for more images with these colours. Deprecated since 4.5.0: 5.0 renames it `palette` (move readers of `palette` to `entries` first).
 - `indices`: one per pixel, a `Uint8Array` for up to 256 entries, `Uint16Array` up to 65536, else `Uint32Array`; `indexBits` (8, 16 or 32) says which.
 - `transparentIndex`: the transparent entry's index, or `null`.
 
 With `transparent`, pixels of an RGBA or BGRA image below the cutoff get the transparent entry (appended after the colours, and counted in `k`) and every other pixel is shown fully opaque, which is all a GIF can express, so anti-aliased edges snap to one side. The colours are chosen from the visible pixels, the same as `buildPalette(image, k - 1, { transparent: true })` when the image has pixels below the cutoff; when it has none there is no transparent entry, and all `k` entries are colours. At least one colour is always kept. See [Transparency](#transparency).
 
 ```js
-const { palette, colors, indices, transparentIndex } = await quantizeToIndices(imageData, 256, { transparent: true });
+const { entries, colors, indices, transparentIndex } = await quantizeToIndices(imageData, 256, { transparent: true });
 ```
 
 ### `quantizeToIndices(image, palette, options?): Promise<IndexedImage>`
-The same as `quantizeToIndices(image, k)`, with a palette you supply. The result's `palette` is the palette you give, in its order, so each index is a position in it. There is no `k`: the transparent entry is added after the palette you give, so a 256-colour palette gives 257 entries. To use only some of a large chart (the 12 threads out of 400 that best match a photo, the bricks to buy), choose them first: see [Fixed palettes](guides.md#fixed-palettes-e-ink-thread-bricks) in the guides. Since 4.4.0; the same call as `quantizeToIndicesWithPalette`, and the form 5.0 keeps. Nothing is clustered, so `precision` and `alpha` are `invalid-argument` errors here; `transparent` gives the transparent entry.
+The same as `quantizeToIndices(image, k)`, with a palette you supply. The result's `entries` are the palette you give, in its order, so each index is a position in it. There is no `k`: the transparent entry is added after the palette you give, so a 256-colour palette gives 257 entries. To use only some of a large chart (the 12 threads out of 400 that best match a photo, the bricks to buy), choose them first: see [Fixed palettes](guides.md#fixed-palettes-e-ink-thread-bricks) in the guides. Since 4.4.0; the same call as `quantizeToIndicesWithPalette`, and the form 5.0 keeps. Nothing is clustered, so `precision` and `alpha` are `invalid-argument` errors here; `transparent` gives the transparent entry.
 
 Options: `colorSpace` (defaults to the palette's own), `dither`, `width`, `signal`, `onProgress`, `transparent`.
 
@@ -505,3 +515,10 @@ Frozen arrays of every value of the options that take one of a fixed set of name
 
 ### `version: string` and `formatVersion: number`
 `version` is the library's version (such as `'3.0.0'`), for bug reports and runtime checks. `formatVersion` is the version of the data it stores (the clustering format), which changes only when that format does: a minor release may raise it, and every earlier format from 2 on stays readable. To keep stored clusterings current, cluster the image again when `(await new Clustering(stored).getClusteringInfo()).formatVersion` is below it, or when `new Clustering(stored)` throws or `getClusteringInfo()` rejects with `unsupported-version` (a 2.x clustering, which has no weights, or one from a newer version than this one). Both entries export both, and a `.wasm` from another version fails to load with `wasm-load-failed`.
+
+## Deprecated in 4.x
+
+Each is marked `@deprecated` in the types, so editors strike it through, keeps working unchanged through 4.x without a warning, and is removed in 5.0. [Preparing for 5.0](migrating.md#preparing-for-50) has what to use instead of each.
+
+- Since 4.4.0: `quantizeWithPalette` and `quantizeToIndicesWithPalette` (use `quantize` and `quantizeToIndices` with a palette).
+- Since 4.5.0: `buildSwatches`; `clustering.quantize`, `clustering.quantizeToIndices` and `clustering.chooseFrom`; `worker.cluster`, `worker.load` and their handles; the `width` option, and `colorSpace` on a call with a palette; a bare `Uint8Array` as an image, and an image object without `width` and `height`; an `IndexedImage`'s `palette` (read `entries`) and `colors`; `new Palette(length)` and `new Palette()`; `new Clustering` from anything but a `Uint8Array`; the types `MappingIndexOptions` and `CancelOptions`.

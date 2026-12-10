@@ -23,7 +23,7 @@ Most colour quantizers answer one question: *give me k colours*. Ask for a diffe
    *Other quantizers start over for each k (here MMCQ, color-thief's median cut, in the order it returns); these palettes nest.*
 
 2. **The lowest squared error on photos, at 64 colours and up.** On the 24 Kodak photos at 64, 128 and 256 colours, no other library has lower mean squared error on any photo; at 64 the nearest, image-q Wu, has 1.05× ours. At 16 colours Wu and libimagequant do better on a few photos (4 and 5 of 24), by up to 4.2% (on ΔE2000, libimagequant is level at 128 and slightly ahead at 256). See [Benchmarks](#benchmarks). <!-- bench/COMPARISON.md Summary and Kodak tables, from bench/results-4.3.0.json -->
-3. **It knows the image.** Each colour's share of the pixels (`buildSwatches`), the error at every palette size, so you can pick a size from an error target (`getClusteringInfo`), and the best fit of `k` entries from a fixed palette such as a thread chart (`chooseFrom`).
+3. **It knows the image.** Each colour's share of the pixels (`clustering.getSwatches(k)`), the error at every palette size, so you can pick a size from an error target (`getClusteringInfo`), and the best fit of `k` entries from a fixed palette such as a thread chart (`chooseFrom`).
 4. **Real-world input.** Transparency (a logo's background never ends up in its palette), premultiplied pixels (Electron, node-canvas, WebGL), BGRA and other pixel layouts, and a worker entry that keeps the page responsive.
 5. **Runs everywhere.** Node and browsers, about 42 KB of WebAssembly gzipped<!-- gzip -9 of dist/clustering.wasm at 4.3.0: 42,862 bytes, bench/spikes/slicing-mapping/results-size.txt -->, no dependencies, deterministic output.
 
@@ -46,7 +46,7 @@ import sharp from 'sharp';
 import { buildPalette, quantize } from 'agglomerative-clustering';
 
 const { data, info } = await sharp('photo.jpg').rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-const image = { data, format: 'rgba', width: info.width };   // in TypeScript: format: 'rgba' as const
+const image = { data, format: 'rgba', width: info.width, height: info.height };   // in TypeScript: format: 'rgba' as const
 
 const palette = await buildPalette(image, 8);                   // flat bytes: [r, g, b, r, g, b, ...]
 const reduced = await quantize(image, 16, { dither: true });  // the image, in 16 colours
@@ -69,9 +69,9 @@ ctx.putImageData(await quantize(imageData, 16, { dither: true }), 0, 0);   // Im
 
 <!-- snippet legend -->
 ```js
-import { buildSwatches } from 'agglomerative-clustering';
+import { buildClustering } from 'agglomerative-clustering';
 
-const { palette, shares } = await buildSwatches(imageData, 6);   // six colours; the shares sum to 1
+const { palette, shares } = await (await buildClustering(imageData)).getSwatches(6);   // six colours; the shares sum to 1
 const hex = (i) => '#' + [...palette.subarray(3 * i, 3 * i + 3)].map((v) => v.toString(16).padStart(2, '0')).join('');
 const legend = Array.from(shares, (share, i) => `${hex(i)} ${(share * 100).toFixed(1)}%`);   // ['#1a2b3c 31.4%', …]
 ```
@@ -91,7 +91,7 @@ slider.oninput = async () => {
 };
 ```
 
-Input is decoded pixels (a bare `Uint8Array` of RGBA bytes, an `ImageData`, or `{ data, format, width?, height? }`): the formats, where pixels come from and how premultiplied alpha works are in the [API reference](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#input), and [decoding image files](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#decoding-image-files) has a recipe for Node, browsers and edge runtimes. For a page that stays responsive while it clusters, use `agglomerative-clustering/worker` (see [Workers](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#workers)). The `clustering.…` methods run on the calling thread; off the thread, `createWorker().cluster(image)` gives a handle with the same methods.
+Input is decoded pixels (an `ImageData`, or `{ data, format, width, height }`): the formats, where pixels come from and how premultiplied alpha works are in the [API reference](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#input), and [decoding image files](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#decoding-image-files) has a recipe for Node, browsers and edge runtimes. For a page that stays responsive while it clusters, use `agglomerative-clustering/worker` (see [Workers](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#workers)). The `clustering.…` methods run on the calling thread; off the thread, `createWorker().cluster(image)` gives a handle with the same methods (in 5.0 the clustering itself does: see [Preparing for 5.0](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/migrating.md#preparing-for-50)).
 
 ## Gallery
 
@@ -105,11 +105,11 @@ One photo at 4, 8, 16 and 32 colours, ordered dithering. The clustering is built
 
 <!-- snippet pixelart -->
 ```js
-import { buildClustering } from 'agglomerative-clustering';
+import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
 
 const clustering = await buildClustering(image);
 const sizes = [4, 8, 16, 32];
-const frames = await Promise.all(sizes.map((k) => clustering.quantizeToIndices(image, k, { dither: 'ordered' })));
+const frames = await Promise.all(sizes.map(async (k) => quantizeToIndices(image, await clustering.getPalette(k), { dither: 'ordered' })));
 ```
 
 Guides: [GIFs and palette PNGs](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#gifs-and-palette-pngs); [choosing a dither method](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#choosing-a-dither-method) for the ordered method.
@@ -166,13 +166,13 @@ Docs: [Transparency](https://github.com/RohanFredriksson/agglomerative-clusterin
 
 ![A photo beside eight swatches with a bar for each colour's share](https://raw.githubusercontent.com/RohanFredriksson/agglomerative-clustering/master/docs/media/swatches.png)
 
-`buildSwatches` gives the palette and each colour's share of the image, ready for bars or a legend.
+`clustering.getSwatches(k)` gives the palette and each colour's share of the image, ready for bars or a legend.
 
 <!-- snippet swatches -->
 ```js
-import { buildSwatches } from 'agglomerative-clustering';
+import { buildClustering } from 'agglomerative-clustering';
 
-const { palette, shares } = await buildSwatches(image, 8);   // the shares sum to 1
+const { palette, shares } = await (await buildClustering(image)).getSwatches(8);   // the shares sum to 1
 ```
 
 Guides: [Swatches and choosing a palette size](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#swatches-and-choosing-a-palette-size); [hex strings, heaviest first](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#heaviest-first).
@@ -224,9 +224,9 @@ The one-shot functions (`buildPalette`, `quantize`, …) do every step for you. 
 | You want | from the image | from a clustering you hold¹ | with a palette you supply |
 |---|---|---|---|
 | a palette (flat RGB) | `buildPalette` | `clustering.getPalette(k)` | |
-| a palette with each colour's share | `buildSwatches` | `clustering.getSwatches(k)` | |
-| the image reduced to those colours | `quantize` | `clustering.quantize(image, k)` | `quantize(image, palette)` |
-| palette indices (GIF, PNG-8) | `quantizeToIndices` | `clustering.quantizeToIndices(image, k)` | `quantizeToIndices(image, palette)` |
+| a palette with each colour's share | | `clustering.getSwatches(k)` | |
+| the image reduced to those colours | `quantize(image, k)` | `quantize(image, await clustering.getPalette(k))` | `quantize(image, palette)` |
+| palette indices (GIF, PNG-8) | `quantizeToIndices(image, k)` | `quantizeToIndices(image, await clustering.getPalette(k))` | `quantizeToIndices(image, palette)` |
 | its error curve, for choosing a palette size | | `clustering.getClusteringInfo()` | |
 | the `k` entries of a fixed palette (threads, bricks) that best fit | | `clustering.chooseFrom(palette, k)` | |
 
@@ -236,7 +236,7 @@ The names say how much work a call does (`build…` clusters, `get…` cuts what
 
 ¹ A clustering from storage is plain bytes: wrap it with `new Clustering(bytes)` to get the methods back, or off the thread load it with `worker.load(bytes)`. See [Clustering methods](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#clustering-methods).
 
-Palettes come in **split order**: the palette for `k + 1` is the one for `k` with one colour split in two, so entries keep their place as `k` grows (they are not sorted by share). The options are `precision` (6 is about 3× faster at practically the same quality), `colorSpace` (`'rgb'` or `'oklab'`), `alpha`, `transparent`, `dither` (Floyd–Steinberg, Atkinson, or ordered for animation, which keeps still areas still), `width`, `signal` and `onProgress`: see the [API reference](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md).
+Palettes come in **split order**: the palette for `k + 1` is the one for `k` with one colour split in two, so entries keep their place as `k` grows (they are not sorted by share). The options are `precision` (6 is about 3× faster at practically the same quality), `colorSpace` (`'rgb'` or `'oklab'`), `alpha`, `transparent`, `dither` (Floyd–Steinberg, Atkinson, or ordered for animation, which keeps still areas still), `signal` and `onProgress`: see the [API reference](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md).
 
 ## When something else fits better
 

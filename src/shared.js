@@ -4,7 +4,7 @@
 
 // The library's version: package.json is the source, and scripts/sync-version.mjs keeps this line (and the copy the .wasm
 // is built from, src/version.hpp) in step with it. Do not edit it by hand.
-export const version = '4.4.0';
+export const version = '4.5.0';
 
 export const colorSpaceCodes = {'rgb': 0, 'oklab': 1};
 // Every option whose value is one of a fixed set of names has the set exported as a frozen list (like errorCodes,
@@ -511,7 +511,7 @@ const receive = (name, receiver, image) => {
     readHeader(receiver);
     if (image !== undefined) {checkImageFirst(name, image.value);}
     if (engine === null) {
-        throw fail('wasm-load-failed', `clustering.${name} can't run here: a clustering's methods run on the calling thread with the main entry, 'agglomerative-clustering', of the copy of the package that made it, and that entry isn't loaded on this thread (this clustering came from the worker entry, or from another copy, such as the other module system's build). Import 'agglomerative-clustering' in this thread (and call its init({ wasm }) if you set where the module comes from), wrap the bytes with new Clustering(bytes) from the main entry you use, or ${form.startsWith('a ') ? `use ${form}` : `call ${form} from 'agglomerative-clustering/worker'`}, which runs in the worker.`);
+        throw fail('wasm-load-failed', `clustering.${name} can't run here: a clustering's methods run on the calling thread with the main entry, 'agglomerative-clustering', of the copy of the package that made it, and that entry isn't loaded on this thread (this clustering came from the worker entry, or from another copy, such as the other module system's build). Import 'agglomerative-clustering' in this thread (and call its init({ wasm }) if you set where the module comes from), wrap the bytes with new Clustering(bytes) from the main entry you use, or ${form.startsWith('a ') ? `use ${form}` : `call ${form} from 'agglomerative-clustering/worker'`}, which runs in the worker (handles are deprecated since 4.5.0, and stay the way to do this off the thread until 5.0).`);
     }
     return engine;
 };
@@ -752,7 +752,13 @@ const markOne = (value) => {
 export const mark = (value) => {
     if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) {return markOne(value);}
     if (!isOptionsObject(value)) {return value;}
-    return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, markOne(part)]));
+    // One marker per value, so a value under two keys (an indexed result's `palette` and `entries`) stays one value: the
+    // clone keeps the shared marker, and `revive` turns it back into one.
+    const markers = new Map();
+    return Object.fromEntries(Object.entries(value).map(([key, part]) => {
+        if (!markers.has(part)) {markers.set(part, markOne(part));}
+        return [key, markers.get(part)];
+    }));
 };
 const reviveOne = (value) => {
     if (!value || typeof value !== 'object' || !value[MARK]) {return value;}
@@ -763,7 +769,12 @@ export const revive = (value) => {
     if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) {return value;}
     if (value[MARK]) {return reviveOne(value);}
     if (!isOptionsObject(value)) {return value;}
-    for (const key of Object.keys(value)) {value[key] = reviveOne(value[key]);}
+    const revived = new Map();
+    for (const key of Object.keys(value)) {
+        const part = value[key];
+        if (!revived.has(part)) {revived.set(part, reviveOne(part));}
+        value[key] = revived.get(part);
+    }
     return value;
 };
 

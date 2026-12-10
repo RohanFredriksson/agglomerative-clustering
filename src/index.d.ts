@@ -77,9 +77,9 @@ export function isCodedError(value: unknown): value is CodedError;
 interface RawImageWithAlpha<F extends 'rgba' | 'bgra' = 'rgba' | 'bgra'> {
     data: Uint8Array | Uint8ClampedArray;
     format: F;
-    /** Width in pixels. Optional; used for dithering, and copied to `quantize*` results. */
+    /** Width in pixels. Optional in 4.x (5.0 requires it, and a call without it is deprecated); used for dithering, and copied to `quantize*` results. */
     width?: number | undefined;
-    /** Height in pixels. Optional; copied to `quantize*` results. */
+    /** Height in pixels. Optional in 4.x (5.0 requires it, and a call without it is deprecated); copied to `quantize*` results. */
     height?: number | undefined;
     /**
      * The colours are multiplied by alpha (what a canvas surface, Electron's `toBitmap()`, WebGL and Cairo hold). They are
@@ -97,9 +97,9 @@ interface RawImageWithAlpha<F extends 'rgba' | 'bgra' = 'rgba' | 'bgra'> {
 interface RawImageWithoutAlpha<F extends 'rgb' | 'rgbx' | 'bgrx' = 'rgb' | 'rgbx' | 'bgrx'> {
     data: Uint8Array | Uint8ClampedArray;
     format: F;
-    /** Width in pixels. Optional; used for dithering, and copied to `quantize*` results. */
+    /** Width in pixels. Optional in 4.x (5.0 requires it, and a call without it is deprecated); used for dithering, and copied to `quantize*` results. */
     width?: number | undefined;
-    /** Height in pixels. Optional; copied to `quantize*` results. */
+    /** Height in pixels. Optional in 4.x (5.0 requires it, and a call without it is deprecated); copied to `quantize*` results. */
     height?: number | undefined;
     /** Accepted as `false` on any format and does nothing here; `true` is an `invalid-argument` error, since there is no alpha. */
     premultiplied?: boolean | undefined;
@@ -129,8 +129,15 @@ export type ImageResult<I extends ImageLike> =
     : I extends PlatformImageData ? PlatformImageData
     : never;
 
-/** Raw RGBA bytes, `ImageData`, or `{ data, format }`. Functions that return an image give back the same kind. */
+/**
+ * Raw RGBA bytes, `ImageData`, or `{ data, format }`. Functions that return an image give back the same kind. 5.0 takes
+ * only an `ImageData` or a `RawImage` with `width` and `height`: since 4.5.0 a call given a bare `Uint8Array` or an image
+ * object without its size resolves to a deprecated overload, so editors strike it through.
+ */
 export type ImageLike = Uint8Array | PlatformImageData | RawImage;
+
+/** An image as 5.0 takes it: `ImageData`, or a `RawImage` with `width` and `height`. Internal: the image the overloads that aren't deprecated take. */
+type SizedImage = PlatformImageData | (RawImage & { width: number; height: number });
 
 /** `WebAssembly.Module` where the global exists, else `never` (see `PlatformImageData`). */
 export type WasmModule = typeof globalThis extends { WebAssembly: { Module: { prototype: infer M } } } ? M : never;
@@ -152,6 +159,13 @@ export class Palette extends Uint8Array {
      * `source` is bytes (a `Uint8Array`, `Uint8ClampedArray` or plain array of integers 0-255, copied) or a length, whole colours
      * either way (a multiple of 3). It is checked like any palette passed to a function: nothing is coerced into a byte, so
      * `invalid-argument` for `[300, 0, 0]`, a string, or a length that isn't a multiple of 3.
+     */
+    constructor(bytes: ArrayLike<number>, colorSpace?: ColorSpace);
+    /**
+     * A palette from bytes, as above, or an empty one of `source` bytes.
+     *
+     * @deprecated A length, or no argument, is removed in 5.0, whose `Palette` is made from bytes only: pass the bytes,
+     *     `new Palette(new Uint8Array(3 * colours), space)` for zeros.
      */
     constructor(source?: ArrayLike<number> | number, colorSpace?: ColorSpace);
     /** The space the colours were made in: how they should be matched. `'rgb'` for a palette built from plain bytes. */
@@ -177,7 +191,18 @@ export class Clustering extends Uint8Array {
      * Bytes (a `Uint8Array`, `Uint8ClampedArray` or plain array of integers 0-255, copied), or a view of a buffer. Throws
      * `invalid-clustering` unless they are a clustering: a number, or anything that isn't bytes, is refused rather than coerced.
      */
+    constructor(bytes: Uint8Array);
+    /**
+     * Bytes as a `Uint8ClampedArray` or a plain array, copied.
+     *
+     * @deprecated 5.0's `Clustering` takes a `Uint8Array`: wrap the bytes, `new Clustering(new Uint8Array(bytes))`.
+     */
     constructor(bytes: Uint8Array | Uint8ClampedArray | readonly number[]);
+    /**
+     * A view of `length` bytes of `buffer` from `byteOffset`.
+     *
+     * @deprecated 5.0's `Clustering` takes a `Uint8Array`: `new Clustering(new Uint8Array(buffer, byteOffset, length))`.
+     */
     constructor(buffer: ArrayBufferLike, byteOffset?: number, length?: number);
     /** Only a type: what makes a `Clustering` different from a palette or other bytes to the compiler. */
     readonly [clusteringBrand]: true;
@@ -187,11 +212,25 @@ export class Clustering extends Uint8Array {
     getSwatches(this: Clustering, k: number): Promise<Swatches>;
     /** The error curve and totals of this clustering. Needs a 3.x clustering. Runs on the calling thread, with the main entry. */
     getClusteringInfo(this: Clustering): Promise<ClusteringInfo>;
-    /** Maps `image` to this clustering's k-colour palette, returning the image's type. Runs on the calling thread, with the main entry. */
+    /**
+     * Maps `image` to this clustering's k-colour palette, returning the image's type. Runs on the calling thread, with the main entry.
+     *
+     * @deprecated Removed in 5.0: use `quantize(image, await clustering.getPalette(k), options)`, which maps the same (the
+     *     palette carries the clustering's colour space).
+     */
     quantize<I extends ImageLike>(this: Clustering, image: I, k: number, options?: MappingOptions): Promise<ImageResult<I>>;
-    /** Maps `image` to this clustering's k-colour palette as palette indices. Runs on the calling thread, with the main entry. */
+    /**
+     * Maps `image` to this clustering's k-colour palette as palette indices. Runs on the calling thread, with the main entry.
+     *
+     * @deprecated Removed in 5.0, where a GIF from a stored clustering cuts `k - 1` colours and `quantizeToIndices(image,
+     *     palette, { transparent })` adds the entry. docs/migrating.md has a function that gives exactly this method's result.
+     */
     quantizeToIndices(this: Clustering, image: ImageLike, k: number, options?: MappingIndexOptions): Promise<IndexedImage>;
-    /** Chooses the k entries of `palette` that best represent the clustered image: their positions and colours. Runs on the calling thread, with the main entry. */
+    /**
+     * Chooses the k entries of `palette` that best represent the clustered image: their positions and colours. Runs on the calling thread, with the main entry.
+     *
+     * @deprecated In 5.0 a function of both entries, `chooseFrom(clustering, palette, k, options)`; 4.x has no other form.
+     */
     chooseFrom(this: Clustering, palette: PaletteLike, k: number, options?: ChooseOptions): Promise<PaletteChoice>;
 }
 
@@ -226,7 +265,11 @@ export type ColorSpace = 'rgb' | 'oklab';
 /** How pixel opacity affects clustering. */
 export type AlphaMode = 'weight' | 'ignore';
 
-/** Cancelling a call: the base of `ProgressOptions`, which every function that takes an image has. */
+/**
+ * Cancelling a call: the base of `ProgressOptions`, which every function that takes an image has.
+ *
+ * @deprecated Removed in 5.0: name `ProgressOptions`, which has `signal` too.
+ */
 export interface CancelOptions {
     /**
      * Cancels the call. A call given a `signal` clusters and maps in slices of about 10 ms and checks the signal
@@ -312,7 +355,9 @@ export interface MappingOptions extends ProgressOptions {
      * The space pixels are matched to their nearest palette colour in. The default is the space the colours were made in:
      * the clustering's in `clustering.quantize`, a `Palette`'s own in `quantize(image, palette)` and
      * `quantizeToIndices(image, palette)`; `'rgb'` for plain bytes, and in `quantize(image, k)` and
-     * `quantizeToIndices(image, k)`, which match in the space they cluster in.
+     * `quantizeToIndices(image, k)`, which match in the space they cluster in. 5.0 removes it from mapping (a palette says
+     * where it matches: `new Palette(bytes, space)`); since 4.5.0 a call that maps to a palette and names it resolves to a
+     * deprecated overload. With a count it stays: it is the space `quantize(image, k)` clusters in.
      */
     colorSpace?: ColorSpace | undefined;
     /**
@@ -325,6 +370,8 @@ export interface MappingOptions extends ProgressOptions {
     /**
      * Image width in pixels, for dithering a `Uint8Array` or a `RawImage` without `width`. An image that has its own
      * `width` (`ImageData`, or a `RawImage` with one) must agree with it: a different value is an `invalid-argument` error.
+     *
+     * @deprecated Removed in 5.0, where every image says its size: pass `{ data, format, width, height }`.
      */
     width?: number | undefined;
 }
@@ -351,21 +398,47 @@ export interface IndexOptions {
 
 /** The options of `quantizeToIndices`: clustering, mapping and indexed-output options. */
 export type QuantizeIndexOptions = QuantizeOptions & IndexOptions;
-/** The options of `clustering.quantizeToIndices` and `quantizeToIndices(image, palette)`: mapping and indexed-output options. */
+/**
+ * The options of `clustering.quantizeToIndices` and `quantizeToIndices(image, palette)`: mapping and indexed-output options.
+ *
+ * @deprecated Removed in 5.0, where the palette form's options are named `PaletteIndexOptions` (these, without
+ *     `colorSpace` and `width`). In 4.x, write `MappingOptions & IndexOptions`.
+ */
 export type MappingIndexOptions = MappingOptions & IndexOptions;
+
+// The options of the overloads that aren't deprecated: what 5.0 takes. Internal.
+/** `QuantizeOptions` without `width`. Internal. */
+type CountOptions = Omit<QuantizeOptions, 'width'>;
+/** `QuantizeIndexOptions` without `width`. Internal. */
+type CountIndexOptions = Omit<QuantizeIndexOptions, 'width'>;
+/** `MappingOptions` without `colorSpace` and `width`: a palette says where it matches. Internal. */
+type PaletteMapOptions = Omit<MappingOptions, 'colorSpace' | 'width'>;
+/** `MappingIndexOptions` without `colorSpace` and `width`. Internal. */
+type PaletteIndexMapOptions = Omit<MappingOptions & IndexOptions, 'colorSpace' | 'width'>;
 
 interface IndexedImageFields {
     /**
      * Flat RGB bytes, one entry per index, including the transparent entry if there is one. Empty for an image with no
      * pixels. An image with pixels but no visible colour has a single black entry, or with `transparent`, just
      * the transparent entry. A `Palette`, so it carries the colour space it was matched in. This is what an encoder wants
-     * (a GIF or palette PNG has the transparent entry in its palette); to map with these colours again, use `colors`.
+     * (a GIF or palette PNG has the transparent entry in its palette); to map with these colours again, use `colors`
+     * (`palette` in 5.0).
+     *
+     * @deprecated Read `entries`, the same bytes (since 4.5.0). In 5.0 `palette` means what `colors` holds here, the
+     *     colours without the transparent entry, so an encoder that reads `palette` would lose that entry.
      */
     palette: Palette;
+    /**
+     * Every entry an encoder writes, one per index, the transparent entry included: the same bytes as `palette`, under
+     * the name 5.0 gives them (since 4.5.0). A `Palette`, in the colour space it was matched in.
+     */
+    entries: Palette;
     /**
      * The colours without the transparent entry: `palette` when there is none (`transparentIndex` is `null`), else
      * `palette` up to that entry. Pass it to `quantizeToIndices(image, colors)` to map another image with the same colours, so the
      * transparent entry isn't mistaken for a black colour and added twice.
+     *
+     * @deprecated Renamed `palette` in 5.0; 4.x has no other name for it. Move readers of `palette` to `entries` first.
      */
     colors: Palette;
     /** The index of the entry for fully transparent pixels, or `null` if there is none. */
@@ -418,8 +491,14 @@ export function init(options?: InitOptions): Promise<void>;
 
 /**
  * Builds the colour hierarchy for an image: the expensive step, done once. The result is a `Clustering` (opaque bytes) you can
- * cache or store next to the image. Cut it to a palette of any size with `clustering.getPalette(k)`, or map pixels
- * with `clustering.quantize(image, k)`. An image with no visible pixels gives a clustering that cuts to an empty palette.
+ * cache or store next to the image. Cut it to a palette of any size with `clustering.getPalette(k)`, and map pixels
+ * with `quantize(image, palette)`. An image with no visible pixels gives a clustering that cuts to an empty palette.
+ */
+export function buildClustering(image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
+/**
+ * `buildClustering` for an image without its size: a bare `Uint8Array` (read as RGBA) or a `RawImage` without `width` and `height`.
+ *
+ * @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`.
  */
 export function buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
 
@@ -430,6 +509,12 @@ export function buildClustering(image: ImageLike, options?: ClusteringOptions): 
  *
  * @param k The most palette entries in the result (`k` means this in every function). A flat palette has no transparent
  *     entry, so its entries are all colours. Fewer come back when the image has fewer distinct colours.
+ */
+export function buildPalette(image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
+/**
+ * `buildPalette` for an image without its size: a bare `Uint8Array` (read as RGBA) or a `RawImage` without `width` and `height`.
+ *
+ * @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`.
  */
 export function buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
 
@@ -456,6 +541,7 @@ export interface Swatches {
  * The palette for `image` at `k` colours with each colour's weight and share: one call for swatches with percentages.
  * It clusters the image each time; if you already have a clustering, use `clustering.getSwatches(k)`.
  *
+ * @deprecated Removed in 5.0: use `(await buildClustering(image, options)).getSwatches(k)`, which gives the same swatches.
  * @param k The most palette entries in the result (`k` means this in every function). A flat palette has no transparent
  *     entry, so its entries are all colours. Fewer come back when the image has fewer distinct colours.
  */
@@ -505,13 +591,27 @@ export interface ClusteringInfo {
  * @param k The most palette entries in the result (`k` means this in every function). A flat palette has no transparent
  *     entry, so its entries are all colours. Fewer come back when the image has fewer distinct colours.
  */
-export function quantize<I extends ImageLike>(image: I, k: number, options?: QuantizeOptions): Promise<ImageResult<I>>;
+export function quantize<I extends SizedImage>(image: I, k: number, options?: CountOptions): Promise<ImageResult<I>>;
 /**
  * Maps each pixel of `image` to its nearest colour in `palette` (since 4.4.0; what `quantizeWithPalette` does, and the form
- * 5.0 keeps). Nothing is clustered, so `precision`, `alpha` and `transparent` are errors here.
+ * 5.0 keeps). Nothing is clustered, so `precision`, `alpha` and `transparent` are errors here. The palette says where it
+ * matches (a `Palette`'s own space, RGB for plain bytes).
  */
-export function quantize<I extends ImageLike>(image: I, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
+export function quantize<I extends SizedImage>(image: I, palette: PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<I>>;
 /** Either form, for a value typed as a count or a palette: only the options both forms take. */
+export function quantize<I extends SizedImage>(image: I, colors: number | PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<I>>;
+/**
+ * `quantize` with a count, for an image without its size or with the `width` option.
+ *
+ * @deprecated 5.0 takes an image with its size (`{ data, format, width, height }` or an `ImageData`) and has no `width` option.
+ */
+export function quantize<I extends ImageLike>(image: I, k: number, options?: QuantizeOptions): Promise<ImageResult<I>>;
+/**
+ * `quantize` with a palette, for an image without its size, the `width` option, or `colorSpace`.
+ *
+ * @deprecated 5.0 takes an image with its size (`{ data, format, width, height }` or an `ImageData`), has no `width`
+ *     option, and matches in the palette's own space: give the palette its space, `new Palette(bytes, space)`, instead of `colorSpace`.
+ */
 export function quantize<I extends ImageLike>(image: I, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
 
 /**
@@ -535,14 +635,27 @@ export function quantizeWithPalette<I extends ImageLike>(image: I, palette: Pale
  *     A colour is kept besides the transparent entry whenever the image has visible pixels, so with `transparent`,
  *     `k = 1` can give 2 entries; an image with no visible pixels gives just the transparent entry.
  */
-export function quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+export function quantizeToIndices(image: SizedImage, k: number, options?: CountIndexOptions): Promise<IndexedImage>;
 /**
  * Returns each pixel's index into `palette`, which is returned too (since 4.4.0; what `quantizeToIndicesWithPalette` does,
  * and the form 5.0 keeps). With `transparent`, the transparent entry is added after the palette. Nothing is clustered, so
  * `precision` and `alpha` are errors here.
  */
-export function quantizeToIndices(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+export function quantizeToIndices(image: SizedImage, palette: PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
 /** Either form, for a value typed as a count or a palette: only the options both forms take. */
+export function quantizeToIndices(image: SizedImage, colors: number | PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
+/**
+ * `quantizeToIndices` with a count, for an image without its size or with the `width` option.
+ *
+ * @deprecated 5.0 takes an image with its size (`{ data, format, width, height }` or an `ImageData`) and has no `width` option.
+ */
+export function quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+/**
+ * `quantizeToIndices` with a palette, for an image without its size, the `width` option, or `colorSpace`.
+ *
+ * @deprecated 5.0 takes an image with its size (`{ data, format, width, height }` or an `ImageData`), has no `width`
+ *     option, and matches in the palette's own space: give the palette its space, `new Palette(bytes, space)`, instead of `colorSpace`.
+ */
 export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
 
 /**
