@@ -29,11 +29,10 @@ export const colorSpaceName = (code) => code === 1 ? 'oklab' : 'rgb';
 // Every error this library throws is an Error with a `code` saying what went wrong, so callers needn't match on message
 // text: 'invalid-argument' (image, k, options, palette), 'invalid-clustering', 'unsupported-version' (a clustering from a
 // newer format, or an older one without what was asked for), 'out-of-memory', 'wasm-load-failed', and in the worker entry
-// 'worker-terminated', 'worker-failed' and 'invalid-handle'. When the error is about one argument, `argument` names it
-// for programs (the message is for people): 'image', 'k', 'clustering', 'palette', 'options', or 'options.<key>' for
-// one option.
+// 'worker-terminated' and 'worker-failed'. When the error is about one argument, `argument` names it for programs (the
+// message is for people): 'image', 'k', 'clustering', 'palette', 'colorSpace', 'options', or 'options.<key>' for one option.
 // Every code `fail` gives, for programs that branch on them or forward them (a wrapper package, an IPC bridge).
-export const errorCodes = Object.freeze(['invalid-argument', 'invalid-clustering', 'unsupported-version', 'out-of-memory', 'wasm-load-failed', 'worker-terminated', 'worker-failed', 'invalid-handle']);
+export const errorCodes = Object.freeze(['invalid-argument', 'invalid-clustering', 'unsupported-version', 'out-of-memory', 'wasm-load-failed', 'worker-terminated', 'worker-failed']);
 
 // Whether `value` is one of this library's errors: an error (or, after crossing Electron's IPC or a postMessage, a plain
 // object) with a string message and one of `errorCodes`. Checking `code` alone isn't enough: Node's own errors have a
@@ -49,7 +48,7 @@ export const fail = (code, message, argument) => Object.assign(new Error(message
 // worker entry rejects them before sending, as the main entry does (from 4 GB a buffer can't even be cloned to send).
 export const maxBytes = 2 ** 31;
 export const sizeText = (bytes) => bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(2)} GB` : `${Math.round(bytes / 2 ** 20)} MB`;
-export const tooLarge = (bytes) => fail('out-of-memory', `The input is ${sizeText(bytes)}, more than the WebAssembly module can hold: it has at most 2 GB in all, for the pixels and the work on them, so an image's pixel data must stay under about 1.9 GB (about 480 megapixels at 4 bytes per pixel). Scale the image down for its palette (averaged down to about 4 megapixels or more, it gives nearly the same palette), and map a full-size image in strips of whole rows with \`quantizeWithPalette\`.`);
+export const tooLarge = (bytes) => fail('out-of-memory', `The input is ${sizeText(bytes)}, more than the WebAssembly module can hold: it has at most 2 GB in all, for the pixels and the work on them, so an image's pixel data must stay under about 1.9 GB (about 480 megapixels at 4 bytes per pixel). Scale the image down for its palette (averaged down to about 4 megapixels or more, it gives nearly the same palette), and map a full-size image in strips of whole rows with \`quantize(image, palette)\`.`);
 
 // Type checks by tag rather than `instanceof`, so values from another realm (an iframe, a vm context, a test sandbox,
 // whose Uint8Array is a different constructor) are recognised. A Node Buffer is a Uint8Array by tag too.
@@ -105,7 +104,7 @@ export const imageDataLike = (like, pixels) => {
     const {width, height, colorSpace} = like;
     const own = like.constructor;
     const make = typeof own === 'function' && own.name === 'ImageData' ? own : typeof ImageData === 'function' ? ImageData : null;
-    if (!make) {throw fail('invalid-argument', "Invalid image: an ImageData whose class can't be used to make the result. Pass { data, format: 'rgba', width } instead.", 'image');}
+    if (!make) {throw fail('invalid-argument', "Invalid image: an ImageData whose class can't be used to make the result. Pass { data, format: 'rgba', width, height } instead.", 'image');}
     return colorSpace ? new make(pixels, width, height, {colorSpace}) : new make(pixels, width, height);
 };
 
@@ -115,8 +114,10 @@ export const imageHint = (image) => {
     if (image === undefined || image === null) {return ` Got ${image}.`;}
     if (typeof image === 'string') {return ` Got a string (a file name, URL or data URL?): load and decode it to pixels first.`;}
     if (typeof image !== 'object') {return ` Got a ${typeof image}.`;}
-    if (Array.isArray(image)) {return " Got a plain array: use new Uint8Array(array) for RGBA bytes, or { data: new Uint8Array(array), format: 'rgb' }.";}
-    if (isArrayBufferLike(image)) {return " Got an ArrayBuffer, which has no pixel layout: wrap it, new Uint8Array(buffer) for RGBA bytes (if it holds an encoded image file, decode it first).";}
+    if (Array.isArray(image)) {return " Got a plain array: pass { data: new Uint8Array(array), format: 'rgba', width, height } (or format: 'rgb' for 3 bytes a pixel).";}
+    if (isArrayBufferLike(image)) {return " Got an ArrayBuffer, which has no pixel layout: pass { data: new Uint8Array(buffer), format: 'rgba', width, height } (if it holds an encoded image file, decode it first).";}
+    if (isPalette(image)) {return " Got a Palette: an image goes first, and the palette after it, quantize(image, palette).";}
+    if (isClustering(image)) {return " Got a Clustering, which holds no pixels: cut a palette from it with clustering.getPalette(k), then quantize(image, palette).";}
     if (typeof image.getContext === 'function') {return " Got a canvas: pass its pixels, canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).";}
     if (typeof image.arrayBuffer === 'function' && typeof image.type === 'string') {return " Got a Blob or File, which is an encoded image:" + decode + " (createImageBitmap(blob), draw it to a canvas, then getImageData()).";}
     if (typeof image.copyTo === 'function' && typeof image.codedWidth === 'number') {return " Got a VideoFrame: copy its pixels with frame.copyTo(buffer, { format: 'BGRA' }) and pass { data: buffer, format: 'bgra', width: frame.visibleRect.width, height: frame.visibleRect.height } (or 'BGRX' and 'bgrx' for frames without alpha).";}
@@ -166,7 +167,7 @@ export const formatHint = (format) => {
     return '';
 };
 // width and height are copied to results and used for dithering, so each must make sense on its own: a whole number of
-// pixels that divides the pixel count (and, when both are given, account for exactly the pixels in the data).
+// pixels that divides the pixel count (and together they account for exactly the pixels in the data).
 export const checkSize = (pixels, size, name, argument) => {
     if (size === undefined) {return;}
     if (!Number.isInteger(size) || size < 0) {
@@ -202,9 +203,13 @@ export const checkImageObject = (image) => {
         throw fail('invalid-argument', `Invalid image data: length must be a multiple of ${stride} for '${image.format}'.`, 'image');
     }
     const pixels = image.data.length / stride;
+    if (image.width === undefined || image.height === undefined) {
+        const missing = image.width === undefined && image.height === undefined ? 'width and height' : image.width === undefined ? 'width' : 'height';
+        throw fail('invalid-argument', `Invalid image: it has no ${missing}. An image object says its size: { data, format, width, height }.`, 'image');
+    }
     checkSize(pixels, image.width, 'image width', 'image');
     checkSize(pixels, image.height, 'image height', 'image');
-    if (image.width !== undefined && image.height !== undefined && image.width * image.height !== pixels) {
+    if (image.width * image.height !== pixels) {
         throw fail('invalid-argument', `Invalid image: width x height (${image.width} x ${image.height}) does not match its ${pixels} pixels.`, 'image');
     }
     checkImageKeys(image);
@@ -323,18 +328,17 @@ export const parseDither = (value) => {
 };
 
 // ----- Palette and Clustering ----------------------------------------------------------------------------------------
-// Palettes and clusterings are byte arrays, and nothing about a Uint8Array says which one it is, or (for a palette) which
-// colour space its colours were made in. So the ones this library returns are ordinary Uint8Arrays carrying two hidden,
-// non-enumerable tags: what they are (a symbol property) and, for a palette, `colorSpace`. Being plain Uint8Arrays is the
-// point: everything that takes bytes takes them (indexing, `subarray`, files, encoders), `constructor` is Uint8Array, so
-// `toEqual(new Uint8Array(...))` in a test still passes, and `slice`, `subarray` and structured clones (postMessage,
-// IndexedDB) give plain untagged Uint8Arrays. `Palette` and `Clustering` are how to make one by hand, and `instanceof`
-// recognises them. The tags are found by a symbol registered with Symbol.for, so a copy of the library loaded twice (the
-// ES module and CommonJS builds, a bundler's duplicate, the worker entry's own copy) recognises the other's.
-const paletteBrand = Symbol.for('agglomerative-clustering.palette');
-const clusteringBrand = Symbol.for('agglomerative-clustering.clustering');
-export const isPalette = (value) => isUint8Array(value) && value[paletteBrand] === true;
-export const isClustering = (value) => isUint8Array(value) && value[clusteringBrand] === true;
+// Palette and Clustering are classes (below). `instanceof` goes by a brand on the prototype, registered with Symbol.for
+// under a key for this major version, so copies of any 5.x (the ES module and CommonJS builds, a bundler's duplicate, two
+// minor versions in node_modules) recognise each other's values, and a 4.x value (a tagged Uint8Array) never passes.
+// Functions read another copy's value only through its public fields.
+const paletteBrand = Symbol.for('agglomerative-clustering/5/Palette');
+const clusteringBrand = Symbol.for('agglomerative-clustering/5/Clustering');
+// 4.x's tag on its palettes (a Uint8Array with a hidden colorSpace), read only to keep their colour space.
+const legacyPaletteTag = Symbol.for('agglomerative-clustering.palette');
+const branded = (value, brand) => value !== null && (typeof value === 'object' || typeof value === 'function') && value[brand] === true;
+export const isPalette = (value) => branded(value, paletteBrand);
+export const isClustering = (value) => branded(value, clusteringBrand);
 
 // ----- Encoded image files -------------------------------------------------------------------------------------------
 // A bare Uint8Array is taken to be raw RGBA pixels, so the commonest mistake is handing over the bytes of an image *file*
@@ -380,222 +384,6 @@ export const sniffImageFormat = (bytes) => {
     }
     return null;
 };
-
-// ----- RGB and grey bytes passed bare -------------------------------------------------------------------------------
-// The other common way to get a bare array wrong is bytes of another layout: RGB (sharp's plain .raw()), or grey and grey
-// with alpha (fast-png's decode() of a grey PNG). Read as RGBA, every pixel takes bytes from its neighbours and one of them
-// as its alpha, and nothing fails while the length divides by 4. They are never reinterpreted (a bare array is RGBA,
-// PRINCIPLES), only reported, as an error (a warning in 3.x).
-//
-// The rules use E(k), the mean change between a byte and the one k before it (bench/spikes/bare-rgb/ and
-// bench/spikes/bare-grey/: no false positives on 2,984 real RGBA images).
-// - RGB, decided first: real RGBA changes least at a step of 4, RGB at a step of 3. A premultiplied white mask,
-//   (a, a, a, a), also scores high, so pixels with four equal bytes overrule it. Grey RGB is too smooth for that score,
-//   but where it changes its bytes come in equal triples at a step of 3 and not of 4.
-// - Grey and alpha (2 bytes a pixel): smooth at a step of 2 and rough at a step of 1, since grey and alpha bytes alternate.
-// - Grey (1 byte a pixel): smoothest at a step of 1, unless most changing pixels have four equal bytes, which is real
-//   RGBA (grey with alpha = grey). The RGB rule goes first because near-grey RGB can look the same; its error text
-//   covers grey too.
-// Units equal to the one before are skipped by the equal-byte counts, since flat areas read the same either way. It
-// samples 512 windows of 96 bytes (each on a multiple of 12, a pixel under every reading, one in each 512th of the
-// array), so it costs about 0.35 ms at any size. Returns 'rgb', 'grey', 'grey-alpha' or null.
-const bareFloor = 192, bareWindow = 96, bareWindows = 512;
-export const bareLayout = (d) => {
-    if (d.length < bareFloor) {return null;}
-    const whole = d.length <= bareWindow * bareWindows;
-    const windows = whole ? 1 : bareWindows, size = whole ? d.length : bareWindow;
-    const step = whole ? 0 : Math.floor((d.length - bareWindow) / (bareWindows - 1) / 12) * 12;
-    // Each window starts at a fixed pseudo-random multiple of 12 within its slot. Evenly spaced starts would alias with
-    // the image's rows (768×512 RGBA spaces them exactly one row apart), so every window would see only the left edge,
-    // and a cutout's transparent margin would hide the rest of the image.
-    const slots = step / 12, last = d.length - size;
-    const startOf = (w) => (whole ? 0 : Math.min(w * step + ((Math.imul(w + 1, 0x9E3779B1) >>> 0) % slots) * 12, last - (last % 12)));
-    let e1 = 0, e2 = 0, e3 = 0, e4 = 0, n = 0, g3 = 0, n3 = 0, g4 = 0, q4 = 0, n4 = 0;
-    for (let w = 0; w < windows; w++) {
-        const start = startOf(w), end = start + size;
-        for (let i = start + 4; i < end; i++) {
-            const v = d[i], a = v - d[i - 1], b = v - d[i - 2], c = v - d[i - 3], e = v - d[i - 4];
-            e1 += a < 0 ? -a : a;
-            e2 += b < 0 ? -b : b;
-            e3 += c < 0 ? -c : c;
-            e4 += e < 0 ? -e : e;
-        }
-        n += size - 4;
-        for (let i = start + 3; i + 2 < end; i += 3) {
-            if (d[i] === d[i - 3] && d[i + 1] === d[i - 2] && d[i + 2] === d[i - 1]) {continue;}
-            n3++;
-            if (d[i] === d[i + 1] && d[i] === d[i + 2]) {g3++;}
-        }
-        for (let i = start + 4; i + 3 < end; i += 4) {
-            if (d[i] === d[i - 4] && d[i + 1] === d[i - 3] && d[i + 2] === d[i - 2] && d[i + 3] === d[i - 1]) {continue;}
-            n4++;
-            if (d[i] === d[i + 1] && d[i] === d[i + 2]) {g4++; if (d[i] === d[i + 3]) {q4++;}}
-        }
-    }
-    const E1 = e1 / n + 0.05, E2 = e2 / n + 0.05, E3 = e3 / n + 0.05, E4 = e4 / n + 0.05;
-    const fewQuads = q4 < 0.5 * Math.max(1, n4);
-    const layout = (E4 / E3 > 1.25 && fewQuads) || (g3 > 0.9 * Math.max(1, n3) && g4 < 0.6 * Math.max(1, n4)) ? 'rgb'
-        : E4 / E2 > 1.1 && E2 / E1 < 0.5 ? 'grey-alpha'
-            : E4 / E1 > 1.5 && fewQuads ? 'grey' : null;
-    if (layout === null) {return null;}
-    // Bytes that mostly rise by one fixed step ((i * k) & 255, the usual fake image in tests) are pixels of no layout, and
-    // score 4/3 as RGB or 4 as grey whatever the step. Counted only for arrays about to be flagged, a second pass over the
-    // same windows, so RGBA (the usual input) doesn't pay for it.
-    let ramp = 0;
-    for (let w = 0; w < windows; w++) {
-        const start = startOf(w), end = start + size;
-        for (let i = start + 4; i < end; i++) {
-            const rise = (d[i] - d[i - 1]) & 255;
-            if (rise !== 0 && rise === ((d[i - 1] - d[i - 2]) & 255)) {ramp++;}
-        }
-    }
-    return ramp <= 0.5 * n ? layout : null;
-};
-export const looksLikeRgb = (d) => bareLayout(d) === 'rgb';
-
-// The error a bare image calls for, or null. It skips everything the main entry rejects for another reason (palettes and
-// clusterings passed as the image, encoded files, lengths that aren't a multiple of 4), so a call never gives two
-// errors for its image and both entries share this one order.
-const bareText = {
-    rgb: (n) => `Invalid image: these ${n} bytes look like RGB (3 per pixel) or grey, not RGBA, and a bare Uint8Array is read as RGBA (4 per pixel). If it is RGB, pass { data, format: 'rgb' } (sharp's .raw() gives RGB for an image without alpha unless you add .ensureAlpha()). If it is grey (fast-png's decode() of a grey PNG), expand it to RGBA: format: 'rgb' would misread it too. If it really is RGBA, pass { data, format: 'rgba' } to say so.`,
-    grey: (n) => `Invalid image: these ${n} bytes look like grey (1 per pixel), not RGBA, and a bare Uint8Array is read as RGBA (4 per pixel). fast-png's decode() gives this for a grey PNG (rows below 8 bits stay packed) and for a palette PNG's indices. Expand 8-bit grey to RGBA, or decode with something that gives RGBA (pngjs, or sharp with .ensureAlpha()); there is no grey format to pass. If it really is RGBA, pass { data, format: 'rgba' } to say so.`,
-    'grey-alpha': (n) => `Invalid image: these ${n} bytes look like grey and alpha (2 per pixel), not RGBA, and a bare Uint8Array is read as RGBA (4 per pixel). fast-png's decode() gives this for a grey PNG with alpha. Expand it to RGBA, or decode with something that gives RGBA (pngjs, or sharp with .ensureAlpha()); there is no grey format to pass. If it really is RGBA, pass { data, format: 'rgba' } to say so.`,
-};
-export const bareImageError = (image) => {
-    if (!isUint8Array(image) || isPalette(image) || isClustering(image)) {return null;}
-    if (sniffImageFormat(image) !== null || image.length % 4 !== 0) {return null;}
-    const layout = bareLayout(image);
-    return layout === null ? null : fail('invalid-argument', bareText[layout](image.byteLength.toLocaleString('en-US')), 'image');
-};
-// Node's console.log and util.inspect call this (other environments ignore it), so the tag shows when debugging:
-// `Palette(oklab) [ 12, 34, ... ]` rather than a plain `Uint8Array(…)`.
-const inspect = Symbol.for('nodejs.util.inspect.custom');
-const view = (label) => function (depth, options, nodeInspect) {
-    const plain = new Uint8Array(this.buffer, this.byteOffset, this.length);
-    return `${label(this)} ${typeof nodeInspect === 'function' ? nodeInspect(plain, options) : `[${counted(plain.length, 'byte', 'bytes')}]`}`;
-};
-const paletteView = view((palette) => `Palette(${palette.colorSpace})`);
-const clusteringView = view(() => 'Clustering');
-export const markPalette = (bytes, colorSpace) => {
-    Object.defineProperty(bytes, paletteBrand, {value: true});
-    Object.defineProperty(bytes, 'colorSpace', {value: colorSpace});
-    Object.defineProperty(bytes, inspect, {value: paletteView});
-    return bytes;
-};
-// Methods on a clustering: `clustering.getPalette(k)` cuts a palette from it, and so on. They are
-// non-enumerable own properties, added with the tags, so a clustering stays a plain Uint8Array (`toEqual` and
-// `deepStrictEqual` against plain bytes still pass), and slices and clones drop them as they drop the tags. They run on the
-// calling thread with the main entry's functions, which the main entry puts in `engine` when it is evaluated; the worker
-// entry puts nothing there, so in a worker-only app the methods reject and say what to import. Each copy of this file (the
-// ES module and the CommonJS build) has its own slot, filled by the main entry of the same module system.
-let engine = null;
-// The first main entry evaluated keeps the slot: it is the one an app loads and gives `init({ wasm })`, so a later copy
-// (a duplicated chunk, a query-string import) doesn't re-point every clustering at a module of its own that isn't set up.
-export const setEngine = (value) => {if (engine === null) {engine = value;}};
-// Each method's call shape and the loaded-handle form that serves it off the thread, for messages.
-const methodNames = {
-    getPalette: ['getPalette(k)', "a loaded handle's getPalette: (await worker.load(clustering)).getPalette(k)"],
-    getSwatches: ['getSwatches(k)', "a loaded handle's getSwatches: (await worker.load(clustering)).getSwatches(k)"],
-    getClusteringInfo: ['getClusteringInfo()', "a loaded handle's getClusteringInfo: (await worker.load(clustering)).getClusteringInfo()"],
-    quantize: ['quantize(image, k)', "a loaded handle's quantize: (await worker.load(clustering)).quantize(image, k)"],
-    quantizeToIndices: ['quantizeToIndices(image, k)', "a loaded handle's quantizeToIndices: (await worker.load(clustering)).quantizeToIndices(image, k)"],
-    chooseFrom: ['chooseFrom(palette, k, options?)', "a loaded handle's chooseFrom: (await worker.load(clustering)).chooseFrom(palette, k)"],
-};
-// Checks the receiver before anything else, since it is written first, then (for the mapping methods) that the image isn't
-// the worker handle's `k`, then that the main entry is loaded.
-const receive = (name, receiver, image) => {
-    const [shape, form] = methodNames[name];
-    if (!isUint8Array(receiver)) {
-        throw fail('invalid-clustering', `Invalid clustering: ${name} was called without its clustering (this is ${receiver === undefined ? 'undefined' : describe(receiver)}). Call it as clustering.${shape}, or use ${form}.`, 'clustering');
-    }
-    readHeader(receiver);
-    if (image !== undefined) {checkImageFirst(name, image.value);}
-    if (engine === null) {
-        throw fail('wasm-load-failed', `clustering.${name} can't run here: a clustering's methods run on the calling thread with the main entry, 'agglomerative-clustering', of the copy of the package that made it, and that entry isn't loaded on this thread (this clustering came from the worker entry, or from another copy, such as the other module system's build). Import 'agglomerative-clustering' in this thread (and call its init({ wasm }) if you set where the module comes from), wrap the bytes with new Clustering(bytes) from the main entry you use, or ${form.startsWith('a ') ? `use ${form}` : `call ${form} from 'agglomerative-clustering/worker'`}, which runs in the worker (handles are deprecated since 4.5.0, and stay the way to do this off the thread until 5.0).`);
-    }
-    return engine;
-};
-// The worker handle's quantize(k) maps the image it holds; this one takes the image first, so a number there is that mistake.
-const checkImageFirst = (name, image) => {
-    if (typeof image === 'number') {
-        throw fail('invalid-argument', `Invalid image: got ${image}. clustering.${name} takes the image first: clustering.${name}(image, k). (A worker handle's ${name}(k) maps the image it holds.)`, 'image');
-    }
-};
-// Plain functions (they read `this`) that return a promise and never throw: errors are rejections, as from the functions.
-const methods = {
-    getPalette(k, ...extra) {
-        try {return receive('getPalette', this).cut('clustering.getPalette', this, k, extra);} catch (error) {return Promise.reject(error);}
-    },
-    getSwatches(k, ...extra) {
-        try {return receive('getSwatches', this).cutSwatches('clustering.getSwatches', this, k, extra);} catch (error) {return Promise.reject(error);}
-    },
-    getClusteringInfo(...extra) {
-        try {return receive('getClusteringInfo', this).info('clustering.getClusteringInfo', this, extra);} catch (error) {return Promise.reject(error);}
-    },
-    quantize(image, k, options) {
-        try {
-            return receive('quantize', this, {value: image}).quantizeFromClustering(image, this, k, options);
-        } catch (error) {return Promise.reject(error);}
-    },
-    quantizeToIndices(image, k, options) {
-        try {
-            return receive('quantizeToIndices', this, {value: image}).quantizeToIndicesFromClustering(image, this, k, options);
-        } catch (error) {return Promise.reject(error);}
-    },
-    chooseFrom(palette, k, options) {
-        try {return receive('chooseFrom', this).chooseFrom('clustering.chooseFrom', this, palette, k, options);} catch (error) {return Promise.reject(error);}
-    },
-};
-// Writable and configurable like any method (so `vi.spyOn(clustering, 'getPalette')` works), and not enumerable.
-const methodDescriptors = Object.fromEntries(Object.entries(methods).map(([name, value]) => [name, {value, writable: true, configurable: true}]));
-export const markClustering = (bytes) => {
-    // Made by this library (or checked by `Clustering`), so its checksum needn't be checked again (see readHeader).
-    checked.add(bytes);
-    Object.defineProperty(bytes, clusteringBrand, {value: true});
-    Object.defineProperty(bytes, inspect, {value: clusteringView});
-    Object.defineProperties(bytes, methodDescriptors);
-    return bytes;
-};
-
-// Flat RGB bytes with the colour space they were made in, so mapping with one matches the way it was made. `new Palette(bytes,
-// 'oklab')` copies `bytes` (or makes `length` zeros, or takes an array of byte values) and returns a Uint8Array tagged so.
-// A function and not a `class`, because it returns a plain Uint8Array and answers `instanceof` itself, which transpiled class
-// checks would trip over.
-export function Palette(source, colorSpace = 'rgb') {
-    if (!colorSpaces.includes(colorSpace)) {throw fail('invalid-argument', "Invalid colorSpace: must be 'rgb' or 'oklab'.", 'colorSpace');}
-    if (source === undefined) {source = 0;}
-    // The same rules as for a palette passed to a function, so a Palette can't hold what they would reject: a number coerced to a
-    // byte (300 would become 44), a string turned into 0, or a length that isn't whole colours.
-    if (typeof source === 'number') {
-        if (!Number.isInteger(source) || source < 0 || source % 3 !== 0) {throw fail('invalid-argument', "Invalid palette: a length must be a whole number of bytes, a multiple of 3 (flat RGB bytes).", 'palette');}
-    } else {
-        checkPalette(source);
-    }
-    return markPalette(new Uint8Array(source), colorSpace);
-}
-Object.defineProperty(Palette, Symbol.hasInstance, {value: isPalette});
-
-// The bytes of a clustering, checked: `new Clustering(bytes)` is how stored clusterings get their type back. Arguments are
-// those of a Uint8Array (bytes to copy, or a buffer with an offset and length to view).
-export function Clustering(...args) {
-    const [source] = args;
-    // A palette gets the same hint as from every other function, before its bytes are copied.
-    if (isPalette(source)) {readHeader(source);}
-    // Bytes, or a buffer to view: never a number (a length would allocate and make an empty clustering) or anything a Uint8Array
-    // would coerce. A plain array must hold byte values, as for a palette.
-    const isBuffer = isArrayBufferLike(source);
-    if (!isUint8Array(source) && !isUint8ClampedArray(source) && !isBuffer && !Array.isArray(source)) {
-        throw fail('invalid-clustering', "Invalid clustering: expected its bytes (a Uint8Array, or an ArrayBuffer with an optional offset and length) from buildClustering.", 'clustering');
-    }
-    if (Array.isArray(source) && !source.every((value) => Number.isInteger(value) && value >= 0 && value <= 255)) {
-        throw fail('invalid-clustering', "Invalid clustering: a plain array must hold byte values, integers from 0 to 255.", 'clustering');
-    }
-    let bytes;
-    try {bytes = new Uint8Array(...args);} catch (error) {throw fail('invalid-clustering', `Invalid clustering: ${error.message}.`, 'clustering');}
-    readHeader(bytes);
-    return markClustering(bytes);
-}
-Object.defineProperty(Clustering, Symbol.hasInstance, {value: isClustering});
 
 // Reads a clustering's header, or throws if it isn't a clustering this version can read. Clusterings start with the
 // magic byte 0xAC and their version number (2 or 3). Clusterings from 1.x had no header and could only be recognised by
@@ -668,13 +456,8 @@ const notAClustering = (clustering) => {
     return fail('invalid-clustering', `Invalid clustering: not a clustering from buildClustering (${counted(length, 'byte', 'bytes')} that ${length === 1 ? "doesn't" : "don't"} start with a clustering header).`, 'clustering');
 };
 
+// `clustering` is a Uint8Array (the classes call this with their own copy).
 export const readHeader = (clustering) => {
-    if (isPalette(clustering)) {
-        throw fail('invalid-clustering', "Invalid clustering: this is a palette, not a clustering. Palettes come from buildPalette or clustering.getPalette(k); a clustering comes from buildClustering.", 'clustering');
-    }
-    if (!isUint8Array(clustering)) {
-        throw fail('invalid-clustering', "Invalid clustering: must be a Uint8Array from buildClustering.", 'clustering');
-    }
     const length = clustering.length;
     if (length >= 4 && clustering[0] === 0xAC) {
         const version = clustering[1];
@@ -714,70 +497,490 @@ export const readHeader = (clustering) => {
 };
 
 // Palettes are flat RGB bytes. An empty palette is allowed: it is what buildPalette gives for a fully transparent
-// image, and quantize maps such an image the same way.
-export const checkPalette = (palette) => {
-    if (isClustering(palette)) {
-        throw fail('invalid-argument', "Invalid palette: this is a clustering (from buildClustering), not a palette. Cut a palette from it with clustering.getPalette(k), or map with clustering.quantize(image, k).", 'palette');
-    }
-    if (!isUint8Array(palette) && !isUint8ClampedArray(palette) && !Array.isArray(palette)) {
-        throw fail('invalid-argument', "Invalid palette: must be a Uint8Array of RGB bytes.", 'palette');
-    }
+// image, and quantize maps such an image the same way. `argument` names the argument in errors. Bytes that start like a
+// stored clustering and aren't a palette get a hint, since a stored clustering is the commonest wrong bytes to pass.
+const clusteringLike = (bytes) => bytes.length >= 2 && bytes[0] === 0xAC && (bytes[1] === 2 || bytes[1] === 3)
+    ? ' These bytes look like a stored clustering: cut it first, new Clustering(bytes).getPalette(k).' : '';
+const checkPaletteBytes = (palette, argument = 'palette') => {
     if (Array.isArray(palette) && palette.some((value) => Array.isArray(value) || ArrayBuffer.isView(value))) {
-        throw fail('invalid-argument', "Invalid palette: a plain array must be flat RGB bytes, integers from 0 to 255, not an array of [r, g, b] colours. Flatten it first: colours.flat().", 'palette');
+        throw fail('invalid-argument', "Invalid palette: a plain array must be flat RGB bytes, integers from 0 to 255, not an array of [r, g, b] colours. Flatten it first: colours.flat().", argument);
     }
     if (palette.length % 3 !== 0) {
-        throw fail('invalid-argument', "Invalid palette: length must be a multiple of 3 (flat RGB bytes).", 'palette');
+        throw fail('invalid-argument', `Invalid palette: length must be a multiple of 3 (flat RGB bytes).${clusteringLike(palette)}`, argument);
     }
-    // Typed arrays are bytes already. A plain array is copied into bytes, which would turn an array of [r, g, b] colours
-    // into zeros, strings into numbers and 300 into 44 without a word, so it must hold byte values.
+    // Typed arrays are bytes already. A plain array is copied into bytes, which would turn strings into numbers and 300
+    // into 44 without a word, so it must hold byte values.
     if (Array.isArray(palette)) {
         for (const value of palette) {
             if (!Number.isInteger(value) || value < 0 || value > 255) {
-                throw fail('invalid-argument', "Invalid palette: a plain array must be flat RGB bytes, integers from 0 to 255 (not an array of [r, g, b] colours).", 'palette');
+                throw fail('invalid-argument', "Invalid palette: a plain array must be flat RGB bytes, integers from 0 to 255 (not an array of [r, g, b] colours).", argument);
             }
         }
     }
 };
+const isByteList = (value) => isUint8Array(value) || isUint8ClampedArray(value) || Array.isArray(value);
+const checkColorSpace = (colorSpace) => {
+    if (!colorSpaces.includes(colorSpace)) {throw fail('invalid-argument', `Invalid colorSpace: got ${describe(colorSpace)}; it must be 'rgb' or 'oklab'.`, 'colorSpace');}
+    return colorSpace;
+};
+// The colour space a 4.x Palette (a Uint8Array with hidden tags) was made in, read so an OKLab palette handed over by a
+// dependency still on 4.x keeps matching in OKLab. A bridge between majors, not a promise; it never makes 4.x values pass
+// `instanceof`.
+const legacyPaletteSpace = (bytes) => {
+    try {
+        return bytes[legacyPaletteTag] === true && colorSpaces.includes(bytes.colorSpace) ? bytes.colorSpace : undefined;
+    } catch (error) {return undefined;}
+};
+
+// Each value's own bytes and what was read from them, for this copy of the library: never posted or cloned, and never
+// handed out (`bytes` gives a copy), so they can't change after the checks.
+const state = new WeakMap();
+// Node's console.log and util.inspect call this (other environments ignore it), so a value shows what it is.
+const inspect = Symbol.for('nodejs.util.inspect.custom');
+const notIterable = (name, what) => function () {
+    throw new TypeError(`A ${name} is not a list of bytes: use ${name.toLowerCase()}.bytes (${what}).`);
+};
+// Defines the public fields as own, enumerable, read-only properties, so a structured clone carries them and `toEqual`
+// compares them. `bytes` is an accessor that copies on each read: changing what it gives changes nothing.
+const publish = (value, bytes, fields) => {
+    const properties = {bytes: {get: () => bytes.slice(), enumerable: true}};
+    for (const [key, field] of Object.entries(fields)) {properties[key] = {value: field, enumerable: true};}
+    Object.defineProperties(value, properties);
+};
+
+// A palette: flat RGB bytes and the colour space they were made in, which is where they are matched.
+export class Palette {
+    constructor(source, colorSpace) {
+        let bytes, space;
+        if (colorSpace !== undefined) {checkColorSpace(colorSpace);}
+        if (isPalette(source)) {
+            const own = state.get(source);
+            bytes = own ? own.bytes : Uint8Array.from(source.bytes);
+            space = colorSpace !== undefined ? colorSpace : checkColorSpace(own ? own.colorSpace : source.colorSpace);
+            if (!own) {checkPaletteBytes(bytes);}
+        } else if (isClustering(source)) {
+            throw fail('invalid-argument', "Invalid palette: this is a clustering, not a palette. Cut a palette from it with clustering.getPalette(k).", 'palette');
+        } else if (isOptionsObject(source) && 'bytes' in source) {
+            // toJSON()'s output or a structured clone of a Palette; other keys (size) are ignored, and worked out again.
+            const saved = source.bytes;
+            if (!isByteList(saved)) {throw fail('invalid-argument', "Invalid palette: a saved palette's bytes must be flat RGB bytes (a Uint8Array or an array of byte values).", 'palette');}
+            checkPaletteBytes(saved);
+            bytes = Uint8Array.from(saved);
+            space = colorSpace !== undefined ? colorSpace : source.colorSpace === undefined ? 'rgb' : checkColorSpace(source.colorSpace);
+        } else if (isByteList(source)) {
+            checkPaletteBytes(source);
+            bytes = Uint8Array.from(source);
+            const legacy = legacyPaletteSpace(source);
+            space = colorSpace !== undefined ? colorSpace : legacy !== undefined ? legacy : 'rgb';
+        } else {
+            throw fail('invalid-argument', `Invalid palette: got ${describe(source)}; it must be flat RGB bytes (a Uint8Array or an array of byte values), or a saved palette { bytes, colorSpace }.`, 'palette');
+        }
+        state.set(this, {bytes, colorSpace: space});
+        publish(this, bytes, {colorSpace: space, size: bytes.length / 3});
+    }
+
+    static [Symbol.hasInstance](value) {return isPalette(value);}
+
+    toJSON() {
+        const own = state.get(this);
+        return {bytes: Array.from(own ? own.bytes : this.bytes), colorSpace: own ? own.colorSpace : this.colorSpace};
+    }
+}
+Object.defineProperty(Palette.prototype, paletteBrand, {value: true});
+Object.defineProperty(Palette.prototype, Symbol.iterator, {value: notIterable('Palette', 'a Uint8Array of flat RGB bytes'), writable: true, configurable: true});
+Object.defineProperty(Palette.prototype, inspect, {value(depth, options, nodeInspect) {
+    const own = state.get(this);
+    const bytes = own ? own.bytes : this.bytes;
+    return `Palette(${this.colorSpace}, ${counted(bytes.length / 3, 'colour', 'colours')}) ${typeof nodeInspect === 'function' ? nodeInspect(bytes, options) : `[${counted(bytes.length, 'byte', 'bytes')}]`}`;
+}, configurable: true});
+
+// A palette this library made: its bytes are already checked and its own.
+export const makePalette = (bytes, colorSpace) => {
+    const palette = Object.create(Palette.prototype);
+    state.set(palette, {bytes, colorSpace});
+    publish(palette, bytes, {colorSpace, size: bytes.length / 3});
+    return palette;
+};
+
+// ----- Base64, for a clustering's toJSON ------------------------------------------------------------------------------
+// Uint8Array.prototype.toBase64 and Uint8Array.fromBase64 where the engine has them, else a small coder (no Buffer, so it
+// runs in browsers).
+const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const toBase64 = (bytes) => {
+    if (typeof bytes.toBase64 === 'function') {return bytes.toBase64();}
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+        const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+        const n = (a << 16) | (b << 8) | c;
+        text += alphabet[n >> 18] + alphabet[(n >> 12) & 63]
+            + (i + 1 < bytes.length ? alphabet[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? alphabet[n & 63] : '=');
+    }
+    return text;
+};
+let reverse = null;
+const fromBase64 = (text) => {
+    const bad = () => fail('invalid-clustering', "Invalid clustering: a saved clustering's bytes must be the base64 text that clustering.toJSON() writes.", 'clustering');
+    if (typeof Uint8Array.fromBase64 === 'function') {
+        try {return Uint8Array.fromBase64(text);} catch (error) {throw bad();}
+    }
+    if (!reverse) {
+        reverse = new Int16Array(128).fill(-1);
+        for (let i = 0; i < alphabet.length; i++) {reverse[alphabet.charCodeAt(i)] = i;}
+    }
+    const clean = text.replace(/[\t\n\f\r ]+/g, '');
+    if (clean.length % 4 !== 0 || /=[^=]|={3,}$/.test(clean)) {throw bad();}
+    const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+    const bytes = new Uint8Array(clean.length / 4 * 3 - padding);
+    let at = 0;
+    for (let i = 0; i < clean.length; i += 4) {
+        let n = 0;
+        for (let j = 0; j < 4; j++) {
+            const code = clean.charCodeAt(i + j);
+            const value = code === 61 && i + j >= clean.length - padding ? 0 : code < 128 ? reverse[code] : -1;
+            if (value < 0) {throw bad();}
+            n = (n << 6) | value;
+        }
+        if (at < bytes.length) {bytes[at++] = n >> 16;}
+        if (at < bytes.length) {bytes[at++] = (n >> 8) & 255;}
+        if (at < bytes.length) {bytes[at++] = n & 255;}
+    }
+    return bytes;
+};
+
+// ----- Cutting a clustering --------------------------------------------------------------------------------------------
+// The records are replayed in split order (see the clustering format in CLAUDE.md), and checked as they are, exactly as
+// _get_palette_from_clustering and _get_palette_weights check them in C++, so a damaged clustering is rejected the same
+// way, and can't cut to more than k colours: test/js-cut.test.js compares the two at every k. A palette colour can belong
+// to several clusters (two clusters can share an 8-bit colour), so each colour keeps a count of the clusters that have it.
+// A colour whose last cluster splits into colours already listed leaves the palette: its slot is marked and dropped at
+// the end, which keeps the order of the rest.
+const u32 = (bytes, at) => (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
+const damagedRecords = () => fail('invalid-clustering', "Invalid clustering: its records don't fit together, so it is damaged or isn't a clustering. Cluster the image again.", 'clustering');
+const gone = -1;
+
+// Returns {palette, weights}: the palette as bytes, and with `withWeights` each colour's weight in pixels. The colours are
+// kept in an open-addressing table of typed arrays (key, slot, cluster count), which is about four times faster than a
+// Map of objects on a clustering of a million colours (bench/spikes/api-5/js-cut-speed.mjs).
+const cut = (bytes, header, k, withWeights) => {
+    const body = header.headerLength, record = header.recordLength, v3 = header.version >= 3;
+    const empty = header.version === 2 ? bytes.length === 4 : bytes.length < body + 3;
+    if (empty) {return {palette: new Uint8Array(0), weights: new Float64Array(0)};}
+    const key = (at) => (bytes[at] << 16) | (bytes[at + 1] << 8) | bytes[at + 2];
+    const splits = Math.min(k - 1, header.merges);
+
+    // Each split lists at most two colours, so the table never holds more than 1 + 2 * splits, and is at least twice that.
+    const most = 1 + 2 * splits;
+    let bits = 4;
+    while ((1 << bits) < 2 * most) {bits++;}
+    const shift = 32 - bits, mask = (1 << bits) - 1;
+    const keys = new Int32Array(1 << bits).fill(-1), slots = new Int32Array(1 << bits), counts = new Int32Array(1 << bits);
+    // The table position of colour `c`: where it is, or the empty place it would go.
+    const place = (c) => {
+        let p = Math.imul(c, 0x9E3779B1) >>> shift;
+        while (keys[p] !== c && keys[p] !== -1) {p = (p + 1) & mask;}
+        return p;
+    };
+    // order[slot]: the colour in each palette slot (or `gone`).
+    const order = new Int32Array(most);
+    let used = 0;
+    const list = (c, p, slot) => {keys[p] = c; slots[p] = slot; counts[p] = 1;};
+    const root = key(body);
+    order[used++] = root;
+    list(root, place(root), 0);
+    // From version 3: each cluster's colour (and weight) by split-order index, to check the parent indices.
+    const colour = v3 ? new Int32Array(1 + splits) : null;
+    const weight = withWeights ? new Uint32Array(1 + splits) : null;
+    if (v3) {colour[0] = root;}
+    if (withWeights) {weight[0] = u32(bytes, 8);}
+    let removed = 0;
+
+    for (let i = 0; i < splits; i++) {
+        const at = body + 3 + record * i;
+        const parent = key(at), heavy = key(at + 3), light = key(at + 6);
+        if (v3) {
+            const index = u32(bytes, at + 9);
+            if (index > i || colour[index] !== parent) {throw damagedRecords();}
+            colour[index] = heavy;
+            colour[i + 1] = light;
+            if (withWeights) {
+                const lightWeight = u32(bytes, at + 13);
+                if (lightWeight > weight[index]) {throw damagedRecords();}
+                weight[index] -= lightWeight;
+                weight[i + 1] = lightWeight;
+            }
+        }
+        const found = place(parent);
+        if (keys[found] !== parent || counts[found] === 0) {throw damagedRecords();}
+        const slot = slots[found];
+        const freed = --counts[found] === 0;
+        const heavier = place(heavy);
+        if (keys[heavier] === heavy && counts[heavier] > 0) {
+            counts[heavier]++;
+            if (freed) {order[slot] = gone; removed++;}
+        } else if (freed) {
+            order[slot] = heavy;
+            list(heavy, heavier, slot);
+        } else {
+            list(heavy, heavier, used);
+            order[used++] = heavy;
+        }
+        const lighter = place(light);
+        if (keys[lighter] === light && counts[lighter] > 0) {counts[lighter]++;} else {
+            list(light, lighter, used);
+            order[used++] = light;
+        }
+    }
+
+    // Slots in palette order, without the marked ones.
+    const position = removed === 0 ? null : new Int32Array(used);
+    const palette = new Uint8Array((used - removed) * 3);
+    let j = 0;
+    for (let slot = 0; slot < used; slot++) {
+        const c = order[slot];
+        if (c === gone) {continue;}
+        if (position) {position[slot] = j;}
+        palette[3 * j] = c >> 16;
+        palette[3 * j + 1] = (c >> 8) & 255;
+        palette[3 * j + 2] = c & 255;
+        j++;
+    }
+    if (!withWeights) {return {palette, weights: null};}
+    const pixels = 2 ** bytes[7] / (bytes[6] === 1 ? 255 : 1);
+    const weights = new Float64Array(j);
+    for (let id = 0; id <= splits; id++) {
+        const p = place(colour[id]);
+        if (keys[p] !== colour[id] || counts[p] === 0) {throw damagedRecords();}
+        weights[position ? position[slots[p]] : slots[p]] += weight[id] * pixels;
+    }
+    return {palette, weights};
+};
+
+// The functions that report weights (swatches, the error curve) need a clustering from 3.x: 2.x recorded none. The others
+// (palettes and mapping) still read 2.x clusterings.
+const needsWeights = (header) => {
+    if (header.version < 3) {
+        throw fail('unsupported-version', `Unsupported clustering: format version ${header.version} (agglomerative-clustering ${header.version}.x) has no weights. Cluster the image again.`, 'clustering');
+    }
+};
+
+// The cuts take no options: a clustering already says how it was made. Something passed anyway (say { colorSpace: 'oklab' },
+// expecting it to apply) would be silently ignored, so it is an error. undefined is fine.
+const noOptions = (name, extra) => {
+    if (extra.some((value) => value !== undefined)) {
+        throw fail('invalid-argument', `Invalid arguments: clustering.${name} takes no options (a clustering already records its colour space, precision and cutoff). To map pixels with options, pass the palette to quantize(image, palette, options).`, 'options');
+    }
+};
+
+// What a clustering holds, read from its header and records. `mse[k - 1]` is the mean squared error per channel of the
+// k-colour clustering: each pixel's squared distance to its cluster's colour, weighted as in clustering, in 8-bit RGB
+// values (RGB) or OKLab units (OKLab).
+const readInfo = (bytes, header, maxColors) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const pixels = 2 ** bytes[7] / (bytes[6] === 1 ? 255 : 1);
+    const total = view.getUint32(8, true);
+    const mse = new Float64Array(maxColors), explained = new Float64Array(maxColors);
+    // The error of the leaf clusters: what `precision` below 8 discarded by grouping colours (0 before it was recorded).
+    let remaining = header.headerLength >= 17 ? view.getFloat32(13, true) : 0;
+    if (maxColors > 0) {mse[maxColors - 1] = remaining / total / 3;}
+    for (let i = header.merges - 1; i >= 0; i--) {
+        remaining += view.getFloat32(header.headerLength + 3 + i * header.recordLength + 17, true);
+        mse[i] = remaining / total / 3;
+    }
+    // Errors are sums of squares, so a cost that is negative or not a number can only come from damaged bytes (a clustering
+    // from 3.0.0-beta.1 has no checksum to catch them first).
+    for (let i = 0; i < maxColors; i++) {
+        if (!(mse[i] >= 0) || !Number.isFinite(mse[i])) {throw fail('invalid-clustering', "Invalid clustering: its recorded errors are not valid numbers, so it is damaged. Cluster the image again.", 'clustering');}
+    }
+    // The share of the image's variance each palette size keeps; 1 throughout for an image of one colour.
+    for (let i = 0; i < maxColors; i++) {
+        explained[i] = mse[0] > 0 ? Math.max(0, Math.min(1, 1 - mse[i] / mse[0])) : 1;
+    }
+    return {
+        formatVersion: header.version, colorSpace: colorSpaceName(header.colorSpace), precision: header.precision,
+        transparent: header.transparent === 0 ? false : header.transparent, maxColors, totalWeight: total * pixels, mse, explained,
+    };
+};
+
+// This copy's state for a clustering: its own, or for another copy's value (the other module system's build, a bundler's
+// duplicate) one made from its public bytes, checked as new Clustering checks them.
+const clusteringState = (value, name) => {
+    if (isClustering(value)) {return state.get(value) || state.get(new Clustering(value.bytes));}
+    throw fail('invalid-clustering', `Invalid clustering: ${name} was called without its clustering (this is ${value === undefined ? 'undefined' : describe(value)}). Call it as clustering.${name}(…).`, 'clustering');
+};
+
+const setUp = (value, bytes, header) => {
+    const maxColors = header.merges + ((header.version === 2 ? bytes.length > 4 : bytes.length >= header.headerLength + 3) ? 1 : 0);
+    const colorSpace = colorSpaceName(header.colorSpace);
+    state.set(value, {bytes, header, colorSpace, maxColors});
+    publish(value, bytes, {formatVersion: header.version, colorSpace, maxColors});
+};
+
+// A clustering: the whole hierarchy of an image's colours, cut to any number of colours on any thread, in JavaScript.
+export class Clustering {
+    constructor(source, ...extra) {
+        if (extra.length > 0 && extra.some((value) => value !== undefined)) {
+            throw fail('invalid-clustering', "Invalid clustering: new Clustering takes one argument, the bytes or a saved clustering. To view part of a buffer, pass new Uint8Array(buffer, offset, length).", 'clustering');
+        }
+        let bytes;
+        if (isClustering(source)) {
+            const own = state.get(source);
+            if (own) {
+                // Its bytes are checked and never change, so the new value shares them.
+                state.set(this, own);
+                publish(this, own.bytes, {formatVersion: own.header.version, colorSpace: own.colorSpace, maxColors: own.maxColors});
+                return;
+            }
+            bytes = source.bytes;
+            if (!isUint8Array(bytes)) {throw fail('invalid-clustering', "Invalid clustering: its bytes are not a Uint8Array.", 'clustering');}
+        } else if (isUint8Array(source)) {
+            bytes = source.slice();
+        } else if (isPalette(source)) {
+            throw fail('invalid-clustering', "Invalid clustering: this is a palette, not a clustering. Palettes come from buildPalette or clustering.getPalette(k); a clustering comes from buildClustering.", 'clustering');
+        } else if (isOptionsObject(source) && 'bytes' in source) {
+            // A structured clone ({ bytes, ... }) or toJSON()'s output ({ ..., bytes: base64 }); the other fields are
+            // worked out from the bytes again, never trusted.
+            const saved = source.bytes;
+            if (typeof saved === 'string') {bytes = fromBase64(saved);}
+            else if (isUint8Array(saved)) {bytes = saved.slice();}
+            else {throw fail('invalid-clustering', "Invalid clustering: a saved clustering's bytes must be a Uint8Array, or the base64 text that toJSON() writes.", 'clustering');}
+        } else if (isArrayBufferLike(source)) {
+            throw fail('invalid-clustering', "Invalid clustering: got an ArrayBuffer; wrap it as bytes first, new Clustering(new Uint8Array(buffer)).", 'clustering');
+        } else {
+            throw fail('invalid-clustering', `Invalid clustering: got ${describe(source)}; expected its bytes (a Uint8Array), a saved clustering from toJSON(), or a structured clone of a Clustering.`, 'clustering');
+        }
+        setUp(this, bytes, readHeader(bytes));
+    }
+
+    static [Symbol.hasInstance](value) {return isClustering(value);}
+
+    // The k-colour palette, in split order: the palette for k + 1 is the one for k with one colour split in two.
+    getPalette(k, ...extra) {
+        const own = clusteringState(this, 'getPalette');
+        k = checkK(k);
+        noOptions('getPalette', extra);
+        return makePalette(cut(own.bytes, own.header, k, false).palette, own.colorSpace);
+    }
+
+    // The k-colour palette with each colour's weight (pixels, alpha-weighted) and its share of the image.
+    getSwatches(k, ...extra) {
+        const own = clusteringState(this, 'getSwatches');
+        k = checkK(k);
+        noOptions('getSwatches', extra);
+        needsWeights(own.header);
+        const {palette, weights} = cut(own.bytes, own.header, k, true);
+        let total = 0;
+        for (const weight of weights) {total += weight;}
+        const shares = new Float64Array(weights.length);
+        if (total > 0) {for (let i = 0; i < weights.length; i++) {shares[i] = weights[i] / total;}}
+        return {palette: makePalette(palette, own.colorSpace), weights, shares};
+    }
+
+    getClusteringInfo(...extra) {
+        const own = clusteringState(this, 'getClusteringInfo');
+        noOptions('getClusteringInfo', extra);
+        needsWeights(own.header);
+        return readInfo(own.bytes, own.header, own.maxColors);
+    }
+
+    // Lossless, so JSON.stringify works (loggers, devtools, framework state), and new Clustering takes it back.
+    toJSON() {
+        const own = clusteringState(this, 'toJSON');
+        return {formatVersion: own.header.version, colorSpace: own.colorSpace, maxColors: own.maxColors, bytes: toBase64(own.bytes)};
+    }
+}
+Object.defineProperty(Clustering.prototype, clusteringBrand, {value: true});
+Object.defineProperty(Clustering.prototype, Symbol.iterator, {value: notIterable('Clustering', 'a Uint8Array to store'), writable: true, configurable: true});
+Object.defineProperty(Clustering.prototype, inspect, {value() {
+    return `Clustering(${this.colorSpace}, format ${this.formatVersion}, ${counted(this.maxColors, 'colour', 'colours')})`;
+}, configurable: true});
+
+// A clustering this library has just made (here, or in its own worker thread): the bytes are taken as they are, without
+// a copy, and without the checksum, which the code that wrote them has no reason to doubt. Its records are still checked
+// as each cut replays them. Internal: neither entry exports it.
+export const adoptClustering = (bytes) => {
+    const clustering = Object.create(Clustering.prototype);
+    checked.add(bytes);
+    setUp(clustering, bytes, readHeader(bytes));
+    return clustering;
+};
+
+// The internal bytes and space of the values a function is given, read before it awaits anything.
+
+// A palette argument: a Palette (this copy's, or another's through its public fields), or flat RGB bytes, which match in
+// RGB (or, for a 4.x Palette, in the space its tag names). Returns {bytes, colorSpace}; the bytes are the function's own.
+export const paletteArgument = (value) => {
+    if (isPalette(value)) {
+        const own = state.get(value);
+        return own || state.get(new Palette(value));
+    }
+    if (isClustering(value)) {
+        throw fail('invalid-argument', "Invalid palette: this is a clustering, not a palette. Cut a palette from it first: clustering.getPalette(k).", 'palette');
+    }
+    if (isOptionsObject(value) && 'bytes' in value) {
+        throw fail('invalid-argument', "Invalid palette: received a plain object, which is what a structured clone of a Palette becomes; rebuild it with new Palette(saved).", 'palette');
+    }
+    if (isByteList(value)) {
+        checkPaletteBytes(value);
+        const legacy = legacyPaletteSpace(value);
+        return {bytes: Uint8Array.from(value), colorSpace: legacy !== undefined ? legacy : 'rgb'};
+    }
+    throw fail('invalid-argument', `Invalid palette: got ${describe(value)}; it must be a Palette, or flat RGB bytes (a Uint8Array or an array of byte values).`, 'palette');
+};
+
+// A clustering argument (chooseFrom's): a Clustering, this copy's or another's. Returns this copy's state for it.
+export const clusteringArgument = (value) => {
+    if (isClustering(value)) {return clusteringState(value, 'chooseFrom');}
+    if (isPalette(value)) {
+        throw fail('invalid-argument', "Invalid clustering: this is a palette, not a clustering. A clustering comes from buildClustering.", 'clustering');
+    }
+    if (isUint8Array(value)) {
+        throw fail('invalid-argument', "Invalid clustering: received a Uint8Array; wrap stored bytes with new Clustering(bytes).", 'clustering');
+    }
+    if (isOptionsObject(value) && 'bytes' in value) {
+        throw fail('invalid-argument', "Invalid clustering: received a plain object, which is what a structured clone of a Clustering becomes; rebuild it with new Clustering(saved).", 'clustering');
+    }
+    throw fail('invalid-argument', `Invalid clustering: got ${describe(value)}; it must be a Clustering, from buildClustering or new Clustering(bytes).`, 'clustering');
+};
+
+// Internal cuts for chooseFrom, which works on bytes.
+export const cutBytes = (own, k) => cut(own.bytes, own.header, k, false).palette;
+export const cutWeights = (own, k) => {
+    needsWeights(own.header);
+    return cut(own.bytes, own.header, k, true);
+};
+export const requireWeights = (own) => needsWeights(own.header);
 
 // ----- Across the worker boundary ------------------------------------------------------------------------------------
-// A structured clone drops the tags (a palette's colour space with them), so palettes and clusterings cross to and from the
-// worker thread as small markers and become typed arrays again on the other side: `mark` before posting (an argument, a
-// result, or a property of a result), `revive` after receiving.
+// A structured clone of a Palette or a Clustering is a plain object, so values cross to and from the worker thread as small
+// markers and are rebuilt on the other side: `mark` before posting (an argument, a result, or a property of a result),
+// `revive` after receiving. A clustering is adopted (see adoptClustering): either side has just checked or made it.
 export const MARK = '__agglomerativeClustering';
+export const paletteMarker = (own) => ({[MARK]: 'palette', bytes: own.bytes, colorSpace: own.colorSpace});
+export const clusteringMarker = (own) => ({[MARK]: 'clustering', bytes: own.bytes});
 const markOne = (value) => {
-    if (isPalette(value)) {return {[MARK]: 'palette', bytes: new Uint8Array(value.buffer, value.byteOffset, value.length), colorSpace: value.colorSpace};}
-    if (isClustering(value)) {return {[MARK]: 'clustering', bytes: new Uint8Array(value.buffer, value.byteOffset, value.length)};}
+    const own = state.get(value);
+    if (own && isPalette(value)) {return paletteMarker(own);}
+    if (own && isClustering(value)) {return clusteringMarker(own);}
     return value;
 };
 export const mark = (value) => {
-    if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) {return markOne(value);}
+    if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) {return value;}
+    if (state.has(value)) {return markOne(value);}
     if (!isOptionsObject(value)) {return value;}
-    // One marker per value, so a value under two keys (an indexed result's `palette` and `entries`) stays one value: the
-    // clone keeps the shared marker, and `revive` turns it back into one.
-    const markers = new Map();
-    return Object.fromEntries(Object.entries(value).map(([key, part]) => {
-        if (!markers.has(part)) {markers.set(part, markOne(part));}
-        return [key, markers.get(part)];
-    }));
+    return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, markOne(part)]));
 };
 const reviveOne = (value) => {
     if (!value || typeof value !== 'object' || !value[MARK]) {return value;}
-    if (value[MARK] === 'palette') {return markPalette(new Uint8Array(value.bytes.buffer, value.bytes.byteOffset, value.bytes.length), value.colorSpace);}
-    return markClustering(new Uint8Array(value.bytes.buffer, value.bytes.byteOffset, value.bytes.length));
+    if (value[MARK] === 'palette') {return makePalette(value.bytes, value.colorSpace);}
+    return adoptClustering(value.bytes);
 };
 export const revive = (value) => {
     if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) {return value;}
     if (value[MARK]) {return reviveOne(value);}
     if (!isOptionsObject(value)) {return value;}
-    const revived = new Map();
-    for (const key of Object.keys(value)) {
-        const part = value[key];
-        if (!revived.has(part)) {revived.set(part, reviveOne(part));}
-        value[key] = revived.get(part);
-    }
+    for (const key of Object.keys(value)) {value[key] = reviveOne(value[key]);}
     return value;
 };
-
 
 // ----- Arguments both entries check ------------------------------------------------------------------------------------
 // What the main entry checks about k and the options before it does any work, kept here so the worker entry runs the very same
@@ -793,24 +996,24 @@ export const checkK = (k, orPalette) => {
         // A string is the usual slip (an input's `value`), so it gets its own fix.
         const got = typeof k === 'string' ? ` Got the string ${JSON.stringify(k.length > 20 ? `${k.slice(0, 20)}…` : k)}: convert it first, e.g. Number(input.value).`
             : typeof k === 'number' ? ` Got ${k}.` : ` Got ${k === null ? 'null' : typeof k}.`;
-        const what = orPalette && typeof k !== 'number' ? 'a whole number of colours, 1 or more, or a palette (a Uint8Array of RGB bytes)' : 'a whole number of colours, 1 or more';
+        const what = orPalette && typeof k !== 'number' ? 'a whole number of colours, 1 or more, or a palette (a Palette, or flat RGB bytes)' : 'a whole number of colours, 1 or more';
         throw fail('invalid-argument', `Invalid k: must be ${what}.${got}`, 'k');
     }
     return Math.min(k, 0x7FFFFFFF);
 
 }
 
-// quantize and quantizeToIndices take a number of colours or a palette in the same place: the palette forms are read and
-// checked exactly as quantizeWithPalette reads them (checkPalette), so anything that is bytes or a plain array goes there.
-export const isPaletteArgument = (value) => isUint8Array(value) || isUint8ClampedArray(value) || Array.isArray(value);
+// quantize and quantizeToIndices take a number of colours or a palette in the same place. Anything that could be meant as a
+// palette (a Palette, bytes, a plain array, a palette's clone, a clustering) is read as one, so it gets the palette's errors.
+export const isPaletteArgument = (value) => isPalette(value) || isClustering(value) || isUint8Array(value) || isUint8ClampedArray(value) || Array.isArray(value)
+    || (isOptionsObject(value) && 'bytes' in value);
 
 // Validates `options` against the keys a function accepts and fills in defaults:
-//   colorSpace: 'rgb' (default) or 'oklab', the space colours are clustered and matched in; when mapping with a
-//               clustering, the default is the space the clustering was made in (code -1)
+//   colorSpace: 'rgb' (default) or 'oklab', the space colours are clustered in (and matched in, when the same call
+//               clusters); a palette matches in its own space, so a call given one refuses it
 //   alpha:      'weight' (default) counts RGBA pixels in proportion to their opacity; 'ignore' counts every pixel
 //   precision:  bits per channel, 1-8 (default 8, exact); lower values group similar colours before clustering
 //   dither:     false (default), true or a strength in [0, 1] (Floyd-Steinberg), a method name, or { method, strength, steps } (see parseDither)
-//   width:      image width in pixels, needed to dither a Uint8Array or a RawImage without `width`
 //   signal, onProgress: an AbortSignal and a progress callback, which make the clustering and the mapping run in slices
 //               (see clusterInSlices and mapInSlices)
 //   transparent: false (default), true (cutoff 128) or a cutoff from 1 to 255: pixels with alpha below it are left out of clustering (and the rest count whole);
@@ -818,6 +1021,8 @@ export const isPaletteArgument = (value) => isUint8Array(value) || isUint8Clampe
 
 // The clustering options, which a call that only maps refuses with a hint.
 const clusteringSettings = ['precision', 'alpha', 'transparent'];
+// What a call given a palette says about colorSpace, which a palette carries itself.
+const paletteSpaceText = "Invalid options: colorSpace applies only where a call clusters; a palette matches in its own space: new Palette(bytes, 'oklab').";
 // The settings of dither, which a caller may write as options of their own; naming one of these gets a pointer to the
 // object form.
 const ditherSettings = ['ditherMethod', 'ditherStrength', 'ditherSteps', 'method', 'strength', 'steps', 'mix'];
@@ -831,7 +1036,9 @@ export const parseOptions = (options, allowed, image) => {
     options = snapshot(options);
     for (const key of Object.keys(options)) {
         if (!allowed.includes(key)) {
-            const hint = allowed.includes('dither') && ditherSettings.includes(key) ? ' Dithering settings go inside the dither option: dither: { method, strength, steps }.'
+            if (key === 'colorSpace' && allowed.includes('dither')) {throw fail('invalid-argument', paletteSpaceText, 'options.colorSpace');}
+            const hint = key === 'width' ? " An image carries its own width: { data, format, width, height } (ImageData already has it)."
+                : allowed.includes('dither') && ditherSettings.includes(key) ? ' Dithering settings go inside the dither option: dither: { method, strength, steps }.'
                 : allowed.includes('dither') && clusteringSettings.includes(key) ? ` ${key} applies only where a call clusters the image: this call maps to colours that already exist.`
                 : '';
             throw fail('invalid-argument', `Invalid option '${key}': expected one of ${allowed.join(', ')}.${hint}`, `options.${key}`);
@@ -855,24 +1062,8 @@ export const parseOptions = (options, allowed, image) => {
 
     const {strength: dither, method: ditherMethod, steps: ditherSteps} = parseDither(options.dither);
 
-    // The image's own width and options.width are two sources for one fact: they may repeat each other, but not disagree
-    // (a wrong row length would dither without an error, as long as it divides the pixel count).
-    if (options.width !== undefined && image && image.width !== undefined && options.width !== image.width) {
-        throw fail('invalid-argument', `Invalid width: options.width (${describe(options.width)}) does not match the image's width (${image.width}).`, 'options.width');
-    }
-    if (options.width !== undefined && image) {
-        checkSize(image.data.length / channels(image.format), options.width, 'width', 'options.width');
-    }
-    const width = options.width !== undefined ? options.width : image ? image.width : undefined;
-    if (dither > 0) {
-        const stride = channels(image.format);
-        if (typeof width !== 'number' || !Number.isInteger(width) || width <= 0) {
-            throw fail('invalid-argument', "Invalid width: dithering needs the image width, as `options.width` or the image's `width`.", 'options.width');
-        }
-        if ((image.data.length / stride) % width !== 0) {
-            throw fail('invalid-argument', "Invalid width: the image's pixel count is not a multiple of it.", 'options.width');
-        }
-    }
+    // Dithering reads the image's own width (checked with the image). An image with no pixels has nothing to dither.
+    const width = image && image.width > 0 ? image.width : 0;
 
     const signal = options.signal;
     if (signal !== undefined && (signal === null || typeof signal !== 'object' || typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function')) {
@@ -897,7 +1088,7 @@ export const parseOptions = (options, allowed, image) => {
         throw fail('invalid-argument', "Invalid options: `transparent` replaces `alpha` (with a cutoff, pixels count whole or not at all), so give one or the other.", 'options');
     }
 
-    return {colorSpace: colorSpaceCodes[colorSpace], colorSpaceGiven: options.colorSpace !== undefined, alpha: alphaModeCodes[alpha], precision, dither, ditherMethod, ditherSteps, width: dither > 0 ? width : 0, transparent, transparentGiven: options.transparent !== undefined, signal, onProgress};
+    return {colorSpace: colorSpaceCodes[colorSpace], colorSpaceGiven: options.colorSpace !== undefined, alpha: alphaModeCodes[alpha], precision, dither, ditherMethod, ditherSteps, width: dither > 0 && width > 0 ? width : 0, transparent, transparentGiven: options.transparent !== undefined, signal, onProgress};
 
 };
 
@@ -911,30 +1102,28 @@ const checkTransparentFormat = (image, options) => {
 };
 
 export const clusterOptions = ['colorSpace', 'precision', 'alpha', 'transparent', ...controlOptions];
-export const quantizeOptions = [...clusterOptions, 'dither', 'width'];
-export const mapOptions = ['colorSpace', 'dither', 'width', ...controlOptions];
+export const quantizeOptions = [...clusterOptions, 'dither'];
+export const mapOptions = ['dither', ...controlOptions];
 export const quantizeIndexOptions = quantizeOptions;
 export const mapIndexOptions = [...mapOptions, 'transparent'];
+export const chooseOptions = ['colorSpace', 'signal'];
 
-// What a bare typed array passed as an image must be, in the order the main entry checks it: not a clustering or a palette,
-// then (when it is not detached, which the caller reports) for a Uint8Array not the bytes of an image file and a whole number
-// of RGBA pixels, and no other kind of array. The bare-RGB and grey check (bareImageError) follows, in the caller.
-export const checkPixelArray = (image) => {
-    if (isClustering(image) || isPalette(image)) {
-        const what = isClustering(image) ? 'a clustering (from buildClustering)' : 'a palette';
-        const fix = isClustering(image) ? 'To cut a palette from it, use clustering.getPalette(k) (or clustering.quantize(image, k) to map an image with it).' : 'To map an image to it, use quantizeWithPalette(image, palette).';
-        throw fail('invalid-argument', `Invalid image: this is ${what}, not pixels. ${fix}`, 'image');
-    }
-    if (isDetached(image)) {return;}
-    if (isUint8Array(image)) {
+// A typed array passed as the image says neither its layout nor its size, so it is an error, which says what to pass
+// instead: an encoded file is named as one, and a length that can't be RGBA gets a hint for RGB and grey.
+export const bareImageError = (image) => {
+    const kind = Object.prototype.toString.call(image).slice(8, -1);
+    const size = image.byteLength.toLocaleString('en-US');
+    if (isUint8Array(image) && !isDetached(image)) {
         const encoded = sniffImageFormat(image);
         if (encoded) {
-            throw fail('invalid-argument', `Invalid image: these bytes are an encoded ${encoded} file, not pixels. Decode them to pixels first and pass those ("Decoding image files" in the guides has a recipe for Node, browsers and edge runtimes). If they really are raw RGBA pixels, pass { data, format: 'rgba' } to say so.`, 'image');
+            return fail('invalid-argument', `Invalid image: these bytes are an encoded ${encoded} file, not pixels. Decode them to pixels first and pass those as { data, format, width, height } ("Decoding image files" in the guides has a recipe for Node, browsers and edge runtimes).`, 'image');
         }
-        if (image.length % 4 !== 0) {throw fail('invalid-argument', "Invalid image data: length must be a multiple of 4 for 'rgba'.", 'image');}
-        return;
     }
-    throw fail('invalid-argument', `Invalid image: a bare typed array must be a Uint8Array of RGBA bytes. For a Uint8ClampedArray such as imageData.data, pass the ImageData itself or { data, format: 'rgba' }.${sixteenBit(image)}`, 'image');
+    const fix = isUint8ClampedArray(image) ? " For imageData.data, pass the ImageData itself." : '';
+    const layout = isUint8Array(image) && image.length % 4 !== 0
+        ? " Its length isn't a multiple of 4, so it isn't RGBA: for RGB (3 bytes a pixel) use format: 'rgb'; grey has to be expanded to RGBA first."
+        : sixteenBit(image);
+    return fail('invalid-argument', `Invalid image: received a bare ${kind} (${size} bytes), which says neither its layout nor its size. Pass { data, format: 'rgba', width, height }, or an ImageData.${fix}${layout}`, 'image');
 };
 
 // An empty palette is what getPalette gives for an image with no visible pixels, and mapping such an image with it is
@@ -948,10 +1137,9 @@ export const checkNotEmpty = (palette, image, cutoff) => {
     if (visible) {throw fail('invalid-argument', "Invalid palette: it is empty, but the image has visible pixels to map to it.", 'palette');}
 };
 
-// What clustering.chooseFrom checks about its palette and k, in order: the palette is flat RGB bytes and not empty, k is a
+// What chooseFrom checks about its palette (the bytes paletteArgument read) and k, in order: the palette is not empty, k is a
 // whole number of colours and no more than the palette has. Returns k.
 export const checkChoice = (palette, k) => {
-    checkPalette(palette);
     if (palette.length === 0) {
         throw fail('invalid-argument', "Invalid palette: it is empty; give at least one RGB entry (3 bytes).", 'palette');
     }
