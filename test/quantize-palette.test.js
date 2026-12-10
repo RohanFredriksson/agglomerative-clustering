@@ -44,7 +44,7 @@ describe('quantize(image, palette) and quantizeToIndices(image, palette)', () =>
             const value = { precision: 6, alpha: 'ignore', transparent: true }[key];
             const error = await codeOf(api.quantize(image, palette, { [key]: value }));
             expect(error).toMatchObject({ code: 'invalid-argument', argument: `options.${key}` });
-            expect(error.message).toContain('applies only when the image is clustered');
+            expect(error.message).toContain('applies only where a call clusters the image');
         }
         for (const key of ['precision', 'alpha']) {
             const error = await codeOf(api.quantizeToIndices(image, palette, { [key]: key === 'alpha' ? 'ignore' : 6 }));

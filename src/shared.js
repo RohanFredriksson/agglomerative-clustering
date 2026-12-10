@@ -821,7 +821,7 @@ export const parseOptions = (options, allowed, image) => {
     for (const key of Object.keys(options)) {
         if (!allowed.includes(key)) {
             const hint = allowed.includes('dither') && ditherSettings.includes(key) ? ' Dithering settings go inside the dither option: dither: { method, strength, steps }.'
-                : allowed.includes('dither') && clusteringSettings.includes(key) ? ` ${key} applies only when the image is clustered: with a palette, nothing is.`
+                : allowed.includes('dither') && clusteringSettings.includes(key) ? ` ${key} applies only where a call clusters the image: this call maps to colours that already exist.`
                 : '';
             throw fail('invalid-argument', `Invalid option '${key}': expected one of ${allowed.join(', ')}.${hint}`, `options.${key}`);
         }
