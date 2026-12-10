@@ -6,6 +6,8 @@ import { createWorker, quantize as workerQuantize } from 'agglomerative-clusteri
 import wasmUrl from './wasm-url.js';
 
 const equal = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+// Palettes and clusterings compare by their bytes (they are values, not arrays, from 5.0).
+const same = (a, b) => equal(a.bytes, b.bytes) && a.colorSpace === b.colorSpace;
 
 // Noise with a few hundred thousand distinct colours: clustering it takes long enough to cancel.
 function noise(width, height, seed) {
@@ -33,14 +35,14 @@ const details = {};
 // whether a second one-shot and a second sliced call agree with the first ones, so a report says which side varied.
 const describeMismatch = async (image, whole, sliced) => {
     if (whole.error) {return `the one-shot call failed: ${whole.error && whole.error.message}`;}
-    const a = whole.value, b = sliced;
+    const a = whole.value.bytes, b = sliced.bytes;
     let first = -1, count = 0;
     for (let i = 0; i < Math.max(a.length, b.length); i++) {if (a[i] !== b[i]) {count++; if (first < 0) {first = i;}}}
     const around = (bytes) => Array.from(bytes.subarray(Math.max(0, first - 4), first + 8)).join(',');
     const [wholeAgain, slicedAgain] = [await ac.buildClustering(image), await ac.buildClustering(image, { onProgress: () => {} })];
     return `lengths ${a.length} and ${b.length}, ${count} bytes differ, first at ${first} (record ${first < 22 ? 'header' : Math.floor((first - 25) / 21)}); `
-        + `one-shot [${around(a)}], sliced [${around(b)}]; second one-shot ${equal(wholeAgain, a) ? 'matches the first' : 'differs from the first'}, `
-        + `second sliced ${equal(slicedAgain, b) ? 'matches the first sliced' : equal(slicedAgain, a) ? 'matches the one-shot' : 'matches neither'}`;
+        + `one-shot [${around(a)}], sliced [${around(b)}]; second one-shot ${equal(wholeAgain.bytes, a) ? 'matches the first' : 'differs from the first'}, `
+        + `second sliced ${equal(slicedAgain.bytes, b) ? 'matches the first sliced' : equal(slicedAgain.bytes, a) ? 'matches the one-shot' : 'matches neither'}`;
 };
 
 async function run() {
@@ -88,59 +90,38 @@ async function run() {
         details.bgrxMatchesRgb = String(error && error.message);
     }
 
+    // A clustering from a worker is a value: its cuts run on this thread, and match the main entry's.
     const worker = createWorker();
-    const handle = await worker.cluster(image, { colorSpace: 'oklab' });
     const clustering = await ac.buildClustering(image, { colorSpace: 'oklab' });
-    checks.handleClusteringMatchesMain = equal(await handle.getClustering(), clustering);
+    const fromWorker = await worker.buildClustering(image, { colorSpace: 'oklab' });
+    checks.workerClusteringMatchesMain = fromWorker instanceof ac.Clustering && equal(fromWorker.bytes, clustering.bytes);
     let cuts = true;
     for (const k of [2, 4, 16, 64]) {
-        cuts = cuts && equal(await handle.getPalette(k), await clustering.getPalette(k));
-        cuts = cuts && equal((await handle.quantize(k)).data, (await clustering.quantize(image, k)).data);
+        cuts = cuts && same(fromWorker.getPalette(k), clustering.getPalette(k));
+        cuts = cuts && equal((await worker.quantize(image, fromWorker.getPalette(k))).data, (await ac.quantize(image, clustering.getPalette(k))).data);
     }
-    checks.handleCutsMatchMain = cuts;
-    // A clustering from the worker entry has the methods, run on this thread with the main entry (imported above).
+    checks.workerCutsMatchMain = cuts;
+    // chooseFrom in the worker matches the main entry's.
     try {
-        const fromWorker = await worker.buildClustering(image, { colorSpace: 'oklab' });
-        checks.methodsOnWorkerClustering = equal(await fromWorker.getPalette(8), await clustering.getPalette(8))
-            && equal((await fromWorker.quantize(image, 8)).data, (await clustering.quantize(image, 8)).data)
-            && (await fromWorker.quantize(image, 8)) instanceof ImageData;
+        const chart = await ac.buildPalette(image, 12);
+        const viaWorker = await worker.chooseFrom(clustering, chart, 6);
+        const viaMain = await ac.chooseFrom(clustering, chart, 6);
+        checks.chooseFromMatchesMain = equal(viaWorker.indices, viaMain.indices) && same(viaWorker.palette, viaMain.palette);
     } catch (error) {
-        checks.methodsOnWorkerClustering = false;
-        details.methodsOnWorkerClustering = `${error.code}: ${error.message}`;
+        checks.chooseFromMatchesMain = false;
+        details.chooseFromMatchesMain = `${error.code}: ${error.message}`;
     }
-    // worker.load (3.8) gives a handle for a stored clustering, and chooseFrom matches the method on the clustering itself.
-    try {
-        checks.loadAndChooseFrom = typeof worker.load !== 'function' || await (async () => {
-            const loaded = await worker.load(clustering);
-            try {
-                const chart = await ac.buildPalette(image, 12);
-                const viaHandle = await loaded.chooseFrom(chart, 6);
-                const viaMethod = await clustering.chooseFrom(chart, 6);
-                return equal(await loaded.getPalette(8), await clustering.getPalette(8))
-                    && equal(viaHandle.indices, viaMethod.indices) && equal(viaHandle.palette, viaMethod.palette);
-            } finally {
-                await loaded.release();
-            }
-        })();
-    } catch (error) {
-        checks.loadAndChooseFrom = false;
-        details.loadAndChooseFrom = `${error.code}: ${error.message}`;
-    }
-    // A palette made in RGB (it knows that), and the same bytes without the tag.
-    const custom = await ac.buildPalette(image, 5);
-    const plain = new Uint8Array(custom);
-    // The handle was clustered in OKLab: plain bytes map in the space it was clustered in, a Palette in its own, and a
-    // palette from the handle keeps the OKLab it was made in, across the worker boundary.
-    checks.handlePaletteMatchesMain = equal((await handle.quantizeWithPalette(plain, { dither: true })).data, (await ac.quantizeWithPalette(image, plain, { dither: true, colorSpace: 'oklab' })).data)
-        && equal((await handle.quantizeWithPalette(custom, { dither: true })).data, (await ac.quantizeWithPalette(image, custom, { dither: true })).data)
-        && equal((await handle.quantizeToIndicesWithPalette(plain)).indices, (await ac.quantizeToIndicesWithPalette(image, plain, { colorSpace: 'oklab' })).indices)
-        && equal((await handle.quantizeWithPalette(await handle.getPalette(5))).data, (await handle.quantize(5)).data)
-        && (await handle.getPalette(5)).colorSpace === 'oklab' && (await handle.getClustering()) instanceof ac.Clustering;
-    const indexed = await handle.quantizeToIndices(16);
-    checks.indexedOutput = indexed.indices.length === width * height && indexed.palette.length <= 48;
-    const swatches = await handle.getSwatches(16);
+    // A palette crosses with its colour space: an OKLab palette maps in OKLab, its bytes in RGB, in both entries.
+    const oklab = fromWorker.getPalette(5);
+    checks.paletteSpaceCrossesTheWorker = oklab.colorSpace === 'oklab'
+        && equal((await worker.quantize(image, oklab, { dither: true })).data, (await ac.quantize(image, oklab, { dither: true })).data)
+        && equal((await worker.quantize(image, oklab.bytes, { dither: true })).data, (await ac.quantize(image, oklab.bytes, { dither: true })).data)
+        && equal((await worker.quantizeToIndices(image, oklab)).indices, (await ac.quantizeToIndices(image, oklab)).indices)
+        && (await worker.quantizeToIndices(image, oklab)).palette.colorSpace === 'oklab';
+    const indexed = await worker.quantizeToIndices(image, 16, { colorSpace: 'oklab' });
+    checks.indexedOutput = indexed.indices.length === width * height && indexed.palette.size <= 16 && indexed.entries.length === indexed.palette.size * 3;
+    const swatches = fromWorker.getSwatches(16);
     checks.weightsSumToPixels = swatches.weights.reduce((a, b) => a + b, 0) === width * height && Math.abs(swatches.shares.reduce((a, b) => a + b, 0) - 1) < 1e-9;
-    await handle.release();
     await worker.terminate();
 
     // Slices on the main thread: the same result, progress that ends at 1, and an abort that lands between slices.
@@ -148,7 +129,7 @@ async function run() {
     const progress = [];
     const whole = await time(ac.buildClustering(big));
     const sliced = await ac.buildClustering(big, { onProgress: (fraction) => progress.push(fraction) });
-    checks.slicedMatchesWhole = !whole.error && equal(sliced, whole.value);
+    checks.slicedMatchesWhole = !whole.error && equal(sliced.bytes, whole.value.bytes);
     if (!checks.slicedMatchesWhole) {details.slicedMatchesWhole = await describeMismatch(big, whole, sliced);}
     checks.progressRisesToOne = progress.length > 3 && progress[progress.length - 1] === 1 && progress.every((value, i) => i === 0 || value > progress[i - 1]);
     const controller = new AbortController();
@@ -163,17 +144,18 @@ async function run() {
     const workerAbort = await time(cancelWorker.buildClustering(big, { signal: workerController.signal, onProgress: (fraction) => {if (fraction > 0.3) {workerController.abort();}} }));
     const next = await time(cancelWorker.buildPalette(image, 4));
     checks.workerAbortRejects = workerAbort.error instanceof DOMException && workerAbort.error.name === 'AbortError';
-    checks.workerAbortFreesWorker = equal(next.value, await (await ac.buildClustering(image)).getPalette(4)) && next.ms < fullTime.ms * 0.5;
+    checks.workerAbortFreesWorker = same(next.value, (await ac.buildClustering(image)).getPalette(4)) && next.ms < fullTime.ms * 0.5;
     await cancelWorker.terminate();
 
     // Cancelled calls queued behind a mapping call never run: ten slow mappings sent at once, the first nine cancelled at
     // once, cost about one.
     const queueWorker = createWorker();
-    const queued = await queueWorker.cluster(noise(300, 200, 9));
+    const queuedImage = noise(300, 200, 9);
+    const queuedPalette = (await ac.buildClustering(queuedImage)).getPalette(64);
     const slow = { method: 'ordered', steps: 32 };
-    const single = await time(queued.quantize(64, { dither: slow }));
+    const single = await time(queueWorker.quantize(queuedImage, queuedPalette, { dither: slow }));
     const controllers = Array.from({ length: 10 }, () => new AbortController());
-    const calls = controllers.map((controller) => queued.quantize(64, { dither: slow, signal: controller.signal }));
+    const calls = controllers.map((controller) => queueWorker.quantize(queuedImage, queuedPalette, { dither: slow, signal: controller.signal }));
     const skipped = calls.slice(0, 9).map((call) => call.then(() => 'ran', (error) => error.name));
     controllers.slice(0, 9).forEach((controller) => controller.abort());
     const last = await time(calls[9]);
@@ -181,9 +163,9 @@ async function run() {
     checks.workerQueuedCancelSkipped = (await Promise.all(skipped)).every((name) => name === 'AbortError') && !last.error && last.ms < single.ms * 3;
     // Skipping a cancelled call costs next to nothing: a hundred quick calls, ninety-nine cancelled, take milliseconds (a
     // zero timeout per call would be stretched to 4 ms each once timers nest).
-    const quick = await queueWorker.cluster(image);
+    const quickPalette = (await ac.buildClustering(image)).getPalette(4);
     const many = Array.from({ length: 100 }, () => new AbortController());
-    const quickCalls = many.map((controller) => quick.quantize(4, { signal: controller.signal }));
+    const quickCalls = many.map((controller) => queueWorker.quantize(image, quickPalette, { signal: controller.signal }));
     quickCalls.slice(0, 99).forEach((call) => call.catch(() => {}));
     many.slice(0, 99).forEach((controller) => controller.abort());
     const lastQuick = await time(quickCalls[99]);
@@ -227,19 +209,18 @@ async function run() {
         const gamut = createWorker();
         const viaMain = await ac.quantize(wideGamut, 4);
         const viaWorker = await gamut.quantize(wideGamut, 4);
-        const viaHandle = await (await gamut.cluster(wideGamut)).quantize(4);
+        const viaPalette = await gamut.quantize(wideGamut, (await gamut.buildClustering(wideGamut)).getPalette(4));
         await gamut.terminate();
-        checks.imageDataKeepsItsColorSpace = [viaMain, viaWorker, viaHandle].every((result) => result.colorSpace === 'display-p3');
+        checks.imageDataKeepsItsColorSpace = [viaMain, viaWorker, viaPalette].every((result) => result.colorSpace === 'display-p3');
     } else {
         checks.imageDataKeepsItsColorSpace = true;
     }
 
-    // Disposal: where the browser has Symbol.asyncDispose, a handle disposes through it and then refuses calls.
+    // Disposal: where the browser has Symbol.asyncDispose, a worker disposes through it and then refuses calls.
     const disposer = createWorker();
-    const disposable = await disposer.cluster(image);
-    if (typeof Symbol.asyncDispose === 'symbol') {await disposable[Symbol.asyncDispose]();} else {await disposable.release();}
-    checks.disposedHandleRefusesCalls = await disposable.getPalette(2).then(() => false, (error) => error.code === 'invalid-handle');
-    await disposer.terminate();
+    await disposer.buildPalette(image, 2);
+    if (typeof Symbol.asyncDispose === 'symbol') {await disposer[Symbol.asyncDispose]();} else {await disposer.terminate();}
+    checks.disposedWorkerRefusesCalls = await disposer.buildPalette(image, 2).then(() => false, (error) => error.code === 'worker-terminated');
 
     // Telling a worker where its WebAssembly is: a URL, the bytes, a compiled module.
     const expected = await ac.buildPalette(image, 6);
@@ -250,7 +231,7 @@ async function run() {
     };
     for (const [name, wasm] of Object.entries(sources)) {
         const located = createWorker({ wasm });
-        checks[`workerWasm_${name}`] = equal(await located.buildPalette(image, 6), expected);
+        checks[`workerWasm_${name}`] = same(await located.buildPalette(image, 6), expected);
         await located.terminate();
     }
     return checks;

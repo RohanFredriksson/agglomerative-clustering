@@ -47,14 +47,14 @@ const check = async (name, run) => {console.log('check ' + name); try {checks[na
 try {
     const ac = await import(cdn + '/index.mjs');
     const w = await import(cdn + '/worker.mjs');
-    const image = new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255);
-    const expected = Array.from(await ac.buildPalette(image, 4)).join();
+    const image = { data: new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), format: 'rgba', width: 8, height: 8 };
+    const text = (palette) => Array.from(palette.bytes).join();
+    const expected = text(await ac.buildPalette(image, 4));
     await check('cdnMainEntry', async () => expected.split(',').length === 12);
-    await check('cdnWorkerAcrossOrigins', async () => Array.from(await w.buildPalette(image, 4)).join() === expected);
-    await check('cdnWorkerHandle', async () => {
+    await check('cdnWorkerAcrossOrigins', async () => text(await w.buildPalette(image, 4)) === expected);
+    await check('cdnWorkerClustering', async () => {
         const worker = w.createWorker();
-        const handle = await worker.cluster(image);
-        const same = Array.from(await handle.getPalette(4)).join() === expected;
+        const same = text((await worker.buildClustering(image)).getPalette(4)) === expected;
         await worker.terminate();
         return same;
     });
@@ -62,7 +62,7 @@ try {
     // esbuild): here on another origin, so it starts through a blob: URL as the package's own script does.
     await check('workerScriptOption', async () => {
         const worker = w.createWorker({ script: cdn + '/worker-thread.mjs' });
-        const same = Array.from(await worker.buildPalette(image, 4)).join() === expected;
+        const same = text(await worker.buildPalette(image, 4)) === expected;
         await worker.terminate();
         return same;
     });
@@ -78,7 +78,7 @@ try {
         const palette = await Promise.race([worker.buildPalette(image, 4), timeout]);
         await worker.terminate();
         if (palette === 'HUNG') {throw new Error('the call never settled');}
-        return Array.from(palette).join() === expected;
+        return text(palette) === expected;
     });
     // A sandboxed iframe without allow-same-origin (a plugin host's, such as Figma's) has an opaque origin, from which no
     // worker starts from an http(s) script (nor, in Chromium, a blob: one): the worker entry starts it from a data: URL.
@@ -86,8 +86,8 @@ try {
         const frame = document.createElement('iframe');
         frame.sandbox = 'allow-scripts';
         frame.srcdoc = '<script type="module">const w = await import(' + JSON.stringify(cdn + '/worker.mjs') + ');'
-            + 'const image = new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255);'
-            + 'w.buildPalette(image, 4).then((p) => parent.postMessage({ palette: Array.from(p).join() }, "*"), (e) => parent.postMessage({ error: e.message }, "*"));'
+            + 'const image = { data: new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), format: "rgba", width: 8, height: 8 };'
+            + 'w.buildPalette(image, 4).then((p) => parent.postMessage({ palette: Array.from(p.bytes).join() }, "*"), (e) => parent.postMessage({ error: e.message }, "*"));'
             + '<\\/script>';
         const answer = new Promise((done) => addEventListener('message', (event) => {if (event.source === frame.contentWindow) {done(event.data);}}));
         document.body.append(frame);
@@ -105,7 +105,7 @@ try {
             frame.srcdoc = '<script type="module">const w = await import(' + JSON.stringify(cdn + '/worker.mjs') + ');'
                 + 'const script = URL.createObjectURL(new Blob(["import " + JSON.stringify(' + JSON.stringify(cdn + '/worker-thread.mjs') + ') + ";"], { type: "text/javascript" }));'
                 + 'const worker = w.createWorker({ script });'
-                + 'worker.buildPalette(new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), 4).then(() => parent.postMessage({ ok: "started" }, "*"), (e) => parent.postMessage({ message: e.message }, "*")).finally(() => worker.terminate());'
+                + 'worker.buildPalette({ data: new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), format: "rgba", width: 8, height: 8 }, 4).then(() => parent.postMessage({ ok: "started" }, "*"), (e) => parent.postMessage({ message: e.message }, "*")).finally(() => worker.terminate());'
                 + '<\\/script>';
             const answer = new Promise((done) => addEventListener('message', (event) => {if (event.source === frame.contentWindow) {done(event.data);}}));
             document.body.append(frame);
