@@ -24,6 +24,7 @@
     "shapes.mts",
     "premultiplied.mts",
     "removed.mts",
+    "deprecations.mts",
     "removed-commonjs.cts"
   ]
 }

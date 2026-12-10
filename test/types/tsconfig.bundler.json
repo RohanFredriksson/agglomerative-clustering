@@ -19,6 +19,7 @@
     "union.mts",
     "shapes.mts",
     "premultiplied.mts",
-    "removed.mts"
+    "removed.mts",
+    "deprecations.mts"
   ]
 }

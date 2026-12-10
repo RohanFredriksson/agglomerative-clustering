@@ -50,12 +50,14 @@ const methods = {
     handleQuantizeToIndicesWithPalette: async (id, palette, options) => ac.quantizeToIndicesWithPalette(handle(id).image, palette, await inClusteringSpace(id, options, palette)),
 };
 
-// The buffers in a result, to transfer rather than copy. Results are freshly allocated, so nothing here uses them.
+// The buffers in a result, to transfer rather than copy. Results are freshly allocated, so nothing here uses them. Each
+// buffer once: an indexed result's `palette`, `entries` and (without a transparent entry) `colors` share one, and a
+// transfer list that names a buffer twice is a DataCloneError.
 const buffers = (value) => {
     if (ArrayBuffer.isView(value)) {return [value.buffer];}
     if (value && typeof value === 'object') {
         if (value[MARK]) {return [value.bytes.buffer];}
-        return Object.values(value).flatMap((part) => ArrayBuffer.isView(part) ? [part.buffer] : part && typeof part === 'object' && part[MARK] ? [part.bytes.buffer] : []);
+        return [...new Set(Object.values(value).flatMap((part) => ArrayBuffer.isView(part) ? [part.buffer] : part && typeof part === 'object' && part[MARK] ? [part.bytes.buffer] : []))];
     }
     return [];
 };

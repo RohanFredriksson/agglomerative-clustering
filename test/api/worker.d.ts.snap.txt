@@ -1,5 +1,5 @@
 /// <reference lib="esnext.disposable" />
-import type { ImageLike, RawImage, ClusteringOptions, MappingOptions, QuantizeOptions, QuantizeIndexOptions, MappingIndexOptions, IndexedImage, ClusteringInfo, InitOptions, ImageResult, PaletteLike, Swatches, ChooseOptions, PaletteChoice, } from './index.js';
+import type { ImageLike, RawImage, PlatformImageData, ClusteringOptions, MappingOptions, QuantizeOptions, QuantizeIndexOptions, MappingIndexOptions, IndexOptions, IndexedImage, ClusteringInfo, InitOptions, ImageResult, PaletteLike, Swatches, ChooseOptions, PaletteChoice, } from './index.js';
 import type { Palette, Clustering } from './index.js';
 export { Palette } from './index.js';
 export { Clustering } from './index.js';
@@ -9,6 +9,14 @@ export { isCodedError } from './index.js';
 export const version: string;
 export const formatVersion: number;
 export type { ImageFormat, RawImage, ImageLike, PaletteLike, PlatformImageData, ImageResult, WasmModule, ColorSpace, AlphaMode, DitherMethod, DitherOptions, DitherSteps, ClusteringOptions, MappingOptions, QuantizeOptions, ErrorCode, ErrorArgument, CodedError, InitOptions, ProgressOptions, CancelOptions, IndexOptions, QuantizeIndexOptions, MappingIndexOptions, IndexedImage, ClusteringInfo, Swatches, ChooseOptions, PaletteChoice, } from './index.js';
+type SizedImage = PlatformImageData | (RawImage & {
+    width: number;
+    height: number;
+});
+type CountOptions = Omit<QuantizeOptions, 'width'>;
+type CountIndexOptions = Omit<QuantizeIndexOptions, 'width'>;
+type PaletteMapOptions = Omit<MappingOptions, 'colorSpace' | 'width'>;
+type PaletteIndexMapOptions = Omit<MappingOptions & IndexOptions, 'colorSpace' | 'width'>;
 export interface WorkerOptions {
     transfer?: boolean | undefined;
     wasm?: InitOptions['wasm'] | undefined;
@@ -42,18 +50,28 @@ export interface LoadedClusteringHandle {
 }
 export interface AgglomerativeWorker {
     init(options?: InitOptions): Promise<void>;
-    buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
-    buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
+    buildClustering: {
+        (image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
+        (image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
+    };
+    buildPalette: {
+        (image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
+        (image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
+    };
     buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Swatches>;
     quantize: {
+        <Image extends SizedImage>(image: Image, k: number, options?: CountOptions): Promise<ImageResult<Image>>;
+        <Image extends SizedImage>(image: Image, palette: PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<Image>>;
+        <Image extends SizedImage>(image: Image, colors: number | PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<Image>>;
         <Image extends ImageLike>(image: Image, k: number, options?: QuantizeOptions): Promise<ImageResult<Image>>;
-        <Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
         <Image extends ImageLike>(image: Image, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
     };
     quantizeWithPalette<Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
     quantizeToIndices: {
+        (image: SizedImage, k: number, options?: CountIndexOptions): Promise<IndexedImage>;
+        (image: SizedImage, palette: PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
+        (image: SizedImage, colors: number | PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
         (image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
-        (image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
         (image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
     };
     quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;

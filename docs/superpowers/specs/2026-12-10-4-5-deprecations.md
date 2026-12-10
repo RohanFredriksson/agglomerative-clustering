@@ -1,6 +1,6 @@
 # 4.5: deprecate what 5.0 removes
 
-Date: 2026-12-10. Status: draft, revised after review by the three stewards and `user-advocate` (findings at the end).
+Date: 2026-12-10. Status: approved by the maintainer on 2026-12-10, with the recommended answers (yes to `entries`; deprecated overloads for every call shape in table A; no warnings). Revised after review by the three stewards and `user-advocate` (findings at the end).
 
 ## Why
 

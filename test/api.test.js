@@ -35,12 +35,11 @@ const exported = (name, symbolName) => moduleExports(name).find((symbol) => symb
 const propertyNames = (type) => checker.getPropertiesOfType(type).map((property) => property.name).filter((n) => !n.startsWith('__@')).sort();
 const declaredType = (name, symbolName) => checker.getDeclaredTypeOfSymbol(resolved(exported(name, symbolName)));
 
-// The declared type of a function's parameter, by parameter name (the first signature of an overloaded function).
-const parameterType = (fileName, functionName, parameterName) => {
-    const signature = checker.getSignaturesOfType(checker.getTypeOfSymbol(resolved(exported(fileName, functionName))), ts.SignatureKind.Call)[0];
+// The declared type of a function's parameter, by parameter name, in each of its signatures (one unless it is overloaded).
+const parameterTypes = (fileName, functionName, parameterName) => checker.getSignaturesOfType(checker.getTypeOfSymbol(resolved(exported(fileName, functionName))), ts.SignatureKind.Call).map((signature) => {
     const parameter = signature.getParameters().find((p) => p.name === parameterName);
     return parameter && checker.getNonNullableType(checker.getTypeOfSymbol(parameter));
-};
+});
 const signaturesOf = (fileName, name) => checker.getSignaturesOfType(checker.getTypeOfSymbol(resolved(exported(fileName, name))), ts.SignatureKind.Call);
 const parameterNames = (fileName, functionName) => signaturesOf(fileName, functionName)[0].getParameters().map((p) => p.name);
 // Exports that are functions, as opposed to constants such as `version`.
@@ -88,19 +87,31 @@ describe('the declarations', () => {
     });
 
     // 4.0 removed everything 3.x deprecated (the get… names of the functions that cluster, the …FromClustering functions).
-    // 4.4 deprecates the …WithPalette functions, which 5.0 removes (quantize and quantizeToIndices take a palette).
-    it('mark only the …WithPalette functions deprecated', () => {
-        const expected = ['quantizeToIndicesWithPalette', 'quantizeWithPalette'];
-        const isDeprecated = (symbol) => resolved(symbol).getJsDocTags(checker).some((tag) => tag.name === 'deprecated');
+    // 4.4 deprecated the …WithPalette functions and 4.5 the rest of what 5.0 removes (spec 2026-12-10-4-5-deprecations.md):
+    // whole names here, and call shapes as deprecated overloads (test/deprecations.test.js checks what editors report).
+    it('mark deprecated exactly the names 5.0 removes', () => {
+        const tagged = (node) => ts.getJSDocTags(node).some((tag) => tag.tagName.text === 'deprecated');
+        // A name is deprecated when every declaration of it is (an overloaded function with one deprecated overload isn't).
+        const isDeprecated = (symbol) => {const declarations = resolved(symbol).declarations ?? []; return declarations.length > 0 && declarations.every(tagged);};
+        const removedFunctions = ['buildSwatches', 'quantizeToIndicesWithPalette', 'quantizeWithPalette'];
+        const removedTypes = ['CancelOptions', 'MappingIndexOptions'];
+        const expected = {'index.d.ts': [...removedFunctions, ...removedTypes].sort(), 'worker.d.ts': [...removedFunctions, ...removedTypes, 'ClusteringHandle', 'LoadedClusteringHandle'].sort()};
         for (const fileName of ['index.d.ts', 'worker.d.ts']) {
             const marked = moduleExports(fileName).filter(isDeprecated).map((symbol) => symbol.name).sort();
-            expect(marked, fileName).toEqual(expected);
+            expect(marked, fileName).toEqual(expected[fileName]);
         }
         const membersMarked = (interfaceName) => checker.getPropertiesOfType(declaredType(interfaceName === 'Clustering' ? 'index.d.ts' : 'worker.d.ts', interfaceName)).filter(isDeprecated).map((p) => p.name).sort();
-        expect(membersMarked('AgglomerativeWorker')).toEqual(expected);
-        expect(membersMarked('ClusteringHandle')).toEqual([]);
-        expect(membersMarked('LoadedClusteringHandle')).toEqual([]);
-        expect(membersMarked('Clustering')).toEqual([]);
+        expect(membersMarked('AgglomerativeWorker')).toEqual([...removedFunctions, 'cluster', 'load'].sort());
+        expect(membersMarked('Clustering')).toEqual(['chooseFrom', 'quantize', 'quantizeToIndices']);
+        expect(membersMarked('IndexedImage')).toEqual(['colors', 'palette']);
+        // Every image function that stays takes a sized image cleanly and keeps today's signature as its last, deprecated overload.
+        const deprecatedSignature = (signature) => signature.getJsDocTags().some((tag) => tag.name === 'deprecated');
+        for (const name of ['buildClustering', 'buildPalette', 'quantize', 'quantizeToIndices']) {
+            const signatures = signaturesOf('index.d.ts', name);
+            expect(signatures.map(deprecatedSignature), name).toEqual(signatures.map((_, i) => i >= (name.startsWith('quantize') ? 3 : 1)));
+            const workerSignatures = checker.getSignaturesOfType(checker.getTypeOfSymbol(checker.getPropertyOfType(declaredType('worker.d.ts', 'AgglomerativeWorker'), name)), ts.SignatureKind.Call);
+            expect(workerSignatures.map(deprecatedSignature), `worker ${name}`).toEqual(signatures.map(deprecatedSignature));
+        }
     });
 
     it('document every exported declaration, so hovering shows what it does', () => {
@@ -125,7 +136,8 @@ describe('options', () => {
         const union = new Set();
         expect(imageFunctions).toEqual(Object.keys(callArguments).sort());           // a new image function needs a row above
         for (const name of imageFunctions) {
-            const declared = propertyNames(parameterType('index.d.ts', name, 'options'));
+            // Every key any overload takes (since 4.5.0 the deprecated overloads also take `width` and, with a palette, `colorSpace`).
+            const declared = [...new Set(parameterTypes('index.d.ts', name, 'options').filter(Boolean).flatMap(propertyNames))].sort();
             const enforced = await enforcedKeys(name);
             expect(declared, name).toEqual(enforced);
             enforced.forEach((key) => union.add(key));
