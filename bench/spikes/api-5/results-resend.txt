@@ -1,0 +1,4 @@
+768x512 dither off: kept image 7.7 ms, sent (copied) 8.9 ms, sent (transferred) 8.3 ms
+768x512 dither floyd-steinberg: kept image 26.4 ms, sent (copied) 27.1 ms, sent (transferred) 25.4 ms
+4000x3000 dither off: kept image 227.0 ms, sent (copied) 274.3 ms, sent (transferred) 227.0 ms
+4000x3000 dither floyd-steinberg: kept image 767.5 ms, sent (copied) 823.7 ms, sent (transferred) 757.3 ms
