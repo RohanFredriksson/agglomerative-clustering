@@ -1,12 +1,12 @@
-// The `agglomerative-clustering/worker` entry: the same API, run in a Web Worker (browsers) or a worker thread
-// (Node), so clustering doesn't block the calling thread. `createWorker()` starts a worker with every function of
-// the main entry as a method, plus `cluster`, which keeps an image and its clustering in the worker behind a
-// handle, so re-cutting and re-mapping it copies nothing across. The functions exported directly use one shared
-// worker, started on first use.
+// The `agglomerative-clustering/worker` entry: the main entry's engine calls (init, buildClustering, buildPalette,
+// quantize, quantizeToIndices, chooseFrom), run in a Web Worker (browsers) or a worker thread (Node), so they don't block
+// the calling thread. `createWorker()` starts a worker with those calls as methods; the functions exported directly use
+// one shared worker, started on first use. A Clustering that comes back is a full value: its cuts run here, in
+// JavaScript, without the main entry, which this file never imports (the classes come from shared.js).
 
-import {version, fail, isCodedError, detachedError, isOptionsObject, isUint8Array, isUint8ClampedArray, snapshot, mark, revive, latestVersion, imageHint, isDetached, imageDataLike, isImageData, checkImageDataPixels, maxBytes, tooLarge, bareImageError, readHeader, checkImageBody, imageCopy, checkK, isPaletteArgument, checkPalette, checkNotEmpty, checkChoice, checkPixelArray, parseOptions, clusterOptions as clusterKeys, quantizeOptions as quantizeKeys, mapOptions as mapKeys, mapIndexOptions as mapIndexKeys} from './shared.js';
+import {version, fail, isCodedError, detachedError, isOptionsObject, snapshot, mark, revive, latestVersion, imageHint, isDetached, imageDataLike, isImageData, checkImageDataPixels, maxBytes, tooLarge, bareImageError, checkImageBody, imageCopy, checkK, isPaletteArgument, paletteArgument, clusteringArgument, paletteMarker, clusteringMarker, requireWeights, checkNotEmpty, checkChoice, parseOptions, clusterOptions as clusterKeys, quantizeOptions as quantizeKeys, mapOptions as mapKeys, mapIndexOptions as mapIndexKeys, chooseOptions as chooseKeys} from './shared.js';
 
-// The same version, types and data-format version as the main entry (one implementation, in shared.js).
+// The same version, classes and data-format version as the main entry (one implementation, in shared.js).
 export {version, Palette, Clustering, errorCodes, isCodedError, ditherMethods, ditherSteps, colorSpaces, imageFormats, alphaModes} from './shared.js';
 export const formatVersion = latestVersion;
 
@@ -169,24 +169,18 @@ const tagOf = (value) => Object.prototype.toString.call(value);
 const isWasmModule = (value) => typeof value === 'object' && value !== null
     && ((typeof WebAssembly !== 'undefined' && value instanceof WebAssembly.Module) || tagOf(value) === '[object WebAssembly.Module]');
 
-// A copy of the bytes in an argument (a typed array, or an image's `data`), for a call made before the worker is ready to
-// take it: the caller may change or reuse its arrays as soon as the call returns, as with the main entry. Once the worker
-// is running, a call posts (and so copies or transfers) its arguments before it returns.
+// A copy of the bytes in an argument (an image's `data`), for a call made before the worker is ready to take it: the caller
+// may change or reuse its arrays as soon as the call returns, as with the main entry. Once the worker is running, a call
+// posts (and so copies or transfers) its arguments before it returns. Palettes and clusterings are sent as markers over
+// bytes that are already the library's own (see shared.js), which nothing outside can change.
 const own = (value) => {
-    if (ArrayBuffer.isView(value)) {
-        const copy = value.slice();
-        // A Palette or Clustering keeps its tags (slice gives a plain array).
-        for (const key of Object.getOwnPropertySymbols(value)) {Object.defineProperty(copy, key, {value: value[key]});}
-        if (Object.prototype.hasOwnProperty.call(value, 'colorSpace')) {Object.defineProperty(copy, 'colorSpace', {value: value.colorSpace});}
-        return copy;
-    }
     if (isOptionsObject(value) && ArrayBuffer.isView(value.data)) {return {...value, data: value.data.slice()};}
     return value;
 };
 
-// Images cross to the worker as plain {data, format, width?, height?} objects (ImageData can't cross into Node
-// worker threads, and its clamped array needn't), and mapped images are rebuilt in the caller's type on return.
-// Anything else is sent as it is, so the worker's validation gives the usual errors.
+// Images cross to the worker as plain {data, format, width, height} objects (ImageData can't cross into Node worker threads,
+// and its clamped array needn't), and mapped images are rebuilt in the caller's type on return. Anything else is sent as
+// it is, so the worker's validation gives the usual errors.
 // Things that aren't pixels and can't be posted (a canvas, an image element, an ImageBitmap, a Blob) are reported here with
 // the main entry's hint, rather than as the structured clone's own error, which says nothing about what to pass instead.
 const notPixels = (image) => image !== null && typeof image === 'object' && !ArrayBuffer.isView(image) && !isImageData(image)
@@ -194,43 +188,32 @@ const notPixels = (image) => image !== null && typeof image === 'object' && !Arr
         || (typeof image.arrayBuffer === 'function' && typeof image.type === 'string'));
 
 const send = (image) => {
-    if (notPixels(image)) {throw fail('invalid-argument', `Invalid image: expected object with \`data\` and \`format\`.${imageHint(image)}`, 'image');}
+    // A typed array says neither its layout nor its size, as the main entry reports it.
+    if (ArrayBuffer.isView(image)) {throw bareImageError(image);}
+    if (notPixels(image)) {throw fail('invalid-argument', `Invalid image: expected object with \`data\`, \`format\`, \`width\` and \`height\`.${imageHint(image)}`, 'image');}
     // An image object goes through the main entry's own checks here (its fields read once, then shape, data, detached buffer, format,
     // sizes, unknown keys, premultiplied), so what can't be sent is reported as the main entry reports it, before anything is posted.
     // A function, a Symbol or a thenable gets the shape error rather than the structured clone's.
-    // A bare array has to be what the main entry accepts as one (the checks it makes before its options).
-    if (ArrayBuffer.isView(image)) {checkPixelArray(image);}
-    if (!ArrayBuffer.isView(image) && !isImageData(image)) {
+    if (!isImageData(image)) {
         const copy = imageCopy(image);
-        if (copy === image) {
-            if (typeof image !== 'object' || image === null) {throw fail('invalid-argument', `Invalid image: expected object with \`data\` and \`format\`.${imageHint(image)}`, 'image');}
-        } else {
-            const premultiplied = checkImageBody(copy);
-            if (copy.data.byteLength >= maxBytes) {throw tooLarge(copy.data.byteLength);}
-            const sent = {data: copy.data, format: copy.format};
-            if (copy.premultiplied !== undefined) {sent.premultiplied = premultiplied;}
-            if (copy.width !== undefined) {sent.width = copy.width;}
-            if (copy.height !== undefined) {sent.height = copy.height;}
-            return sent;
-        }
+        if (copy === image) {throw fail('invalid-argument', `Invalid image: expected object with \`data\`, \`format\`, \`width\` and \`height\`.${imageHint(image)}`, 'image');}
+        const premultiplied = checkImageBody(copy);
+        if (copy.data.byteLength >= maxBytes) {throw tooLarge(copy.data.byteLength);}
+        const sent = {data: copy.data, format: copy.format, width: copy.width, height: copy.height};
+        if (copy.premultiplied !== undefined) {sent.premultiplied = premultiplied;}
+        return sent;
     }
     // A detached buffer (transferred to a worker created with transfer: true, say) is reported as the main entry reports it.
-    const pixels = ArrayBuffer.isView(image) ? image : isImageData(image) && ArrayBuffer.isView(image.data) ? image.data : null;
-    if (pixels && isDetached(pixels)) {
-        throw detachedError(ArrayBuffer.isView(image) ? 'bare' : isImageData(image) ? 'imagedata' : 'data');
-    }
+    if (ArrayBuffer.isView(image.data) && isDetached(image.data)) {throw detachedError('imagedata');}
     // Too large for the module, as the main entry reports it, before a copy is made to send (or, from 4 GB, fails to be).
-    if (pixels && pixels.byteLength >= maxBytes) {throw tooLarge(pixels.byteLength);}
-    if (isImageData(image)) {
-        checkImageDataPixels(image);
-        const data = image.data;
-        return {data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), format: 'rgba', width: image.width, height: image.height};
-    }
-    return image;
+    if (ArrayBuffer.isView(image.data) && image.data.byteLength >= maxBytes) {throw tooLarge(image.data.byteLength);}
+    checkImageDataPixels(image);
+    const data = image.data;
+    return {data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), format: 'rgba', width: image.width, height: image.height};
 };
 
-// The worker returns what the main entry gives for the image it was sent: the same type for a Uint8Array or a
-// RawImage, and a RawImage for ImageData, which is turned back into ImageData here.
+// The worker returns what the main entry gives for the image it was sent: an image object for an image object, and for
+// ImageData an image object, which is turned back into ImageData here.
 const rebuild = (image) => {
     if (isImageData(image)) {
         return (result) => imageDataLike(image, new Uint8ClampedArray(result.data.buffer, result.data.byteOffset, result.data.byteLength));
@@ -242,7 +225,7 @@ const rebuild = (image) => {
 // pixels are the whole of an ordinary ArrayBuffer. Transferring empties every view of the buffer, so a view into part
 // of a larger one (a subarray, a small Node Buffer from Node's shared pool) is copied instead, as is shared memory.
 const pixelBuffers = (sent) => {
-    const data = ArrayBuffer.isView(sent) ? sent : sent && ArrayBuffer.isView(sent.data) ? sent.data : null;
+    const data = sent && ArrayBuffer.isView(sent.data) ? sent.data : null;
     if (!data || !(data.buffer instanceof ArrayBuffer) || data.byteOffset !== 0 || data.byteLength !== data.buffer.byteLength) {return [];}
     return [data.buffer];
 };
@@ -303,8 +286,8 @@ const initOptions = (options, allowScript) => {
     return checked;
 };
 
-// What the options of a call are checked against: the image's data length, format and width (a bare array is RGBA).
-const imageShape = (sent) => ArrayBuffer.isView(sent) ? {data: sent, format: 'rgba', width: undefined} : {data: sent.data, format: sent.format, width: sent.width};
+// What the options of a call are checked against: the image's data length, format and size.
+const imageShape = (sent) => ({data: sent.data, format: sent.format, width: sent.width, height: sent.height});
 
 // Checks a call's options exactly as the main entry does (the same parseOptions, `allowed` being the keys the function takes,
 // `image` the shape of the image it maps, if any), so a wrong option is reported here, in the main entry's order and words,
@@ -339,19 +322,11 @@ const sendable = (value) => {
     try {structuredClone(value); return true;} catch (error) {return false;}
 };
 
-// Where the options sit among a function's arguments after the image (see takeControls).
-const optionsPosition = {buildClustering: 0, buildPalette: 1, buildSwatches: 1, quantize: 1, quantizeWithPalette: 1, quantizeToIndices: 1, quantizeToIndicesWithPalette: 1};
-
 // The names of the arguments each call posts, for saying which one can't be sent.
 const argumentNames = {
-    buildClustering: ['image', 'options'], buildPalette: ['image', 'k', 'options'], buildSwatches: ['image', 'k', 'options'],
+    buildClustering: ['image', 'options'], buildPalette: ['image', 'k', 'options'],
     quantize: ['image', 'k', 'options'], quantizeToIndices: ['image', 'k', 'options'],
-    quantizeWithPalette: ['image', 'palette', 'options'], quantizeToIndicesWithPalette: ['image', 'palette', 'options'],
-    init: ['options'], cluster: [null, 'image', 'options'], load: [null, 'clustering'],
-    handleGetPalette: [null, 'k'], handleGetSwatches: [null, 'k'], handleChooseFrom: [null, 'palette', 'k', 'options'],
-    handleQuantize: [null, 'k', 'options'], handleQuantizeToIndices: [null, 'k', 'options'],
-    handleQuantizeWithPalette: [null, 'palette', 'options'], handleQuantizeToIndicesWithPalette: [null, 'palette', 'options'],
-    handleQuantizeImage: [null, 'image', 'k', 'options'], handleQuantizeToIndicesImage: [null, 'image', 'k', 'options'],
+    chooseFrom: ['clustering', 'palette', 'k', 'options'], init: ['options'],
 };
 
 // The error for a call whose message can't be cloned: the first argument that fails alone names itself.
@@ -367,10 +342,11 @@ const unsendable = (method, args, error) => {
 // Like fetch: an aborted call rejects with the signal's reason, an AbortError unless the caller gave another.
 const abortReason = (signal) => signal.reason !== undefined ? signal.reason : new DOMException('This operation was aborted', 'AbortError');
 
-// The option keys each function takes (the main entry's lists).
-const keysOf = {buildClustering: clusterKeys, buildPalette: clusterKeys, buildSwatches: clusterKeys, quantize: quantizeKeys, quantizeToIndices: quantizeKeys, quantizeWithPalette: mapKeys, quantizeToIndicesWithPalette: mapIndexKeys};
-const imageFunctions = ['buildClustering', 'buildPalette', 'buildSwatches', 'quantize', 'quantizeWithPalette', 'quantizeToIndices', 'quantizeToIndicesWithPalette'];
-const mappedImageFunctions = ['quantize', 'quantizeWithPalette'];
+// The option keys each image function takes with a number (the main entry's lists); with a palette, quantize and
+// quantizeToIndices take the mapping keys.
+const keysOf = {buildClustering: clusterKeys, buildPalette: clusterKeys, quantize: quantizeKeys, quantizeToIndices: quantizeKeys};
+const paletteKeysOf = {quantize: mapKeys, quantizeToIndices: mapIndexKeys};
+const imageFunctions = ['buildClustering', 'buildPalette', 'quantize', 'quantizeToIndices'];
 
 // Calls each worker's `abandon` once the worker made by createWorker() has been garbage-collected (see `abandoned`).
 const abandonment = typeof FinalizationRegistry === 'function' ? new FinalizationRegistry((abandon) => abandon()) : null;
@@ -404,13 +380,11 @@ const makeWorker = (options, allowScript) => {
     let terminated = false;
     // A worker created with createWorker() and then dropped without terminate() would keep its thread (and its memory) until
     // the process or page ends: a running worker is never garbage-collected. So once the instance itself has been collected
-    // (`abandoned`), no call is in flight (`active`) and no handle is left (`liveHandles`), the thread is stopped. Nothing
-    // the worker's own listeners reach refers to `instance`, which is what lets it be collected while the thread runs.
+    // (`abandoned`) and no call is in flight (`active`), the thread is stopped. Nothing the worker's own listeners reach
+    // refers to `instance`, which is what lets it be collected while the thread runs.
     let active = 0;
-    let liveHandles = 0;
     let abandoned = false;
     let nextId = 1;
-    let nextHandle = 1;
     const pending = new Map();
     // Whether a call made now is posted before it returns (see `own`).
     const ready = () => connection !== null && shaken && !initial;
@@ -425,20 +399,9 @@ const makeWorker = (options, allowScript) => {
         return own(sent);
     };
 
-    // Safety net for handles dropped without release(): when a handle is garbage-collected, the worker frees what it
-    // kept for it. Best-effort, since collection time is up to the engine; release() or `await using` is the contract.
-    const reclaim = typeof FinalizationRegistry === 'function'
-        ? new FinalizationRegistry((id) => {
-            liveHandles--;
-            // The last thing keeping an abandoned worker going: stopping it frees everything, so there is nothing to release.
-            if (abandoned && liveHandles === 0) {stopIfAbandoned(); return;}
-            if (!terminated) {invoke('release', [id], [], new Error()).catch(() => {});}
-        })
-        : null;
-
     // A worker that failed (could not start, crashed or exited) is dropped: the calls waiting on it get the failure, and
     // the next call starts a new one, which either works or fails the same clear way. Without this, later calls would be
-    // posted to a thread that will never answer and hang forever. Handles kept in the dropped worker are gone with it.
+    // posted to a thread that will never answer and hang forever.
     const lose = (reason, cause) => {
         const lost = connection;
         generation++;
@@ -585,39 +548,34 @@ const makeWorker = (options, allowScript) => {
     };
 
     const instance = {};
-    // The image functions by name, for quantize to reach quantizeWithPalette. Not through `instance`: a closure here that
-    // named it would keep it alive from `abandon` (closures in one scope share their variables), so a dropped worker would
-    // never be collected.
-    const imageCalls = {};
 
     for (const name of imageFunctions) {
-        const mapped = mappedImageFunctions.includes(name);
-        const withPalette = name === 'quantize' || name === 'quantizeToIndices' ? `${name}WithPalette` : null;
-        instance[name] = imageCalls[name] = (image, ...rest) => {
-            // quantize and quantizeToIndices take a palette where k goes: that is the …WithPalette call (as in the main entry).
-            if (withPalette && isPaletteArgument(rest[0])) {return imageCalls[withPalette](image, ...rest);}
+        const counted = name.startsWith('quantize');
+        instance[name] = (image, ...rest) => {
             const origin = new Error();
             return (async () => {
-                // A bare RGB or grey array is refused first, as in the main entry (before the options are read, an abort is
-                // honoured, or anything is posted or a transfer can empty the array).
-                const bare = bareImageError(image);
-                if (bare) {throw bare;}
-                // then the rest of the image's checks (its fields are read once here), before the options, as in the main entry
+                // The image first (its fields are read once here), then k or a palette, then the options, as the main entry
+                // orders them, all before an abort is honoured or anything is posted or a transfer can empty the array.
                 const checked = send(image);
-                const position = optionsPosition[name];
-                // then the argument before the options (k, or a palette), and the options, as the main entry orders them
                 const shape = imageShape(checked);
-                const byPalette = name.endsWith('WithPalette');
-                if (position === 1) {if (byPalette) {checkPalette(rest[0]);} else {checkK(rest[0], withPalette !== null);}}
-                const {options, signal, onProgress, parsed} = takeControls(rest[position], keysOf[name], shape);
-                if (byPalette) {checkNotEmpty(rest[0], shape, name === 'quantizeToIndicesWithPalette' && parsed.transparent > 0 ? parsed.transparent : 1);}
-                let args = rest.slice();
-                if (position < args.length) {args[position] = options;}
+                const position = name === 'buildClustering' ? 0 : 1;
+                let lead, palette = null;
+                if (position === 1) {
+                    if (counted && isPaletteArgument(rest[0])) {
+                        palette = paletteArgument(rest[0]);
+                        lead = paletteMarker(palette);
+                    } else {
+                        lead = checkK(rest[0], counted);
+                    }
+                }
+                const {options, signal, onProgress, parsed} = takeControls(rest[position], palette ? paletteKeysOf[name] : keysOf[name], shape);
+                if (palette) {checkNotEmpty(palette.bytes, shape, name === 'quantizeToIndices' && parsed.transparent > 0 ? parsed.transparent : 1);}
+                let args = position === 1 ? [lead, options] : [options];
                 if (signal && signal.aborted) {
                     // The main entry reports a wrong argument before an abort, so the worker checks the arguments (a
                     // copy, never transferred: an aborted call leaves the image with the caller) without doing the work.
                     try {
-                        await invoke(name, [own(checked), ...args.map(own)], [], origin, {check: true});
+                        await invoke(name, [own(checked), ...args], [], origin, {check: true});
                     } catch (error) {
                         if (isCodedError(error) && error.argument !== undefined) {throw error;}
                     }
@@ -626,11 +584,27 @@ const makeWorker = (options, allowScript) => {
                 let sent = checked;
                 if (!ready()) {sent = take(sent); args = args.map(own);}
                 const result = await invoke(name, [sent, ...args], pixelBuffers(sent), origin, {signal, onProgress});
-                return mapped ? rebuild(image)(result) : result;
+                return name === 'quantize' ? rebuild(image)(result) : result;
             })();
         };
     }
 
+    // The k entries of a fixed palette that best represent a clustered image. The clustering and palette are checked here
+    // and sent as the library's own bytes.
+    instance.chooseFrom = (clustering, palette, k, chooseOptions) => {
+        const origin = new Error();
+        return (async () => {
+            const state = clusteringArgument(clustering);
+            const entries = paletteArgument(palette);
+            const count = checkChoice(entries.bytes, k);
+            const {options, signal} = takeControls(chooseOptions, chooseKeys);
+            requireWeights(state);
+            if (signal && signal.aborted) {throw abortReason(signal);}
+            return invoke('chooseFrom', [clusteringMarker(state), paletteMarker(entries), count, options], [], origin, {signal});
+        })();
+    };
+
+    // Settles when the worker's module is ready (or rejects when it can't load), whichever call started the load.
     instance.init = (initArgs) => {
         const origin = new Error();
         let checked;
@@ -648,188 +622,13 @@ const makeWorker = (options, allowScript) => {
             }
         } catch (error) {return Promise.reject(error);}
         if (terminated) {return Promise.reject(fail('worker-terminated', "Worker terminated."));}
-        // The options are only recorded: `wasm` is sent as the worker's first call (see `initial`), and a worker that can't
-        // start or load fails the calls, which is where a caller handles it. So init() can't leave a rejection nobody
-        // awaits (it is often written as a setup line). The warm-up below is started and its failure dropped for the same reason.
+        // `wasm` is sent as the worker's first call (see `initial`), before this one, which waits for the module.
         if (checked !== undefined && checked.wasm !== undefined) {
             initialWasm = checked.wasm;
             initial = {wasm: initialWasm};
             initialising = null;
         }
-        invoke('init', [], [], origin).catch(() => {});
-        return Promise.resolve();
-    };
-
-    // Whether a value is an image where a palette size was expected (a pixel array, an ImageData or `{data, ...}`).
-    const looksLikeImage = (value) => value !== null && typeof value === 'object' && (isUint8Array(value) || isUint8ClampedArray(value) || isImageData(value) || 'data' in value);
-    // Builds the handle object for what the worker keeps under `id`: `kind` is 'image' (from `cluster`: an image and its
-    // clustering) or 'clustering' (from `load`: a clustering alone). `output` turns a mapped result back into the type of the image given.
-    const makeHandle = (id, kind, output, shape) => {
-        let released = false;
-        // Every method goes through `use`, which refers to `handle`, so a method kept after the handle itself is dropped
-        // keeps it alive and it is not reclaimed while still in use.
-        const use = (method, args, controls) => {
-            if (released || !handle) {return Promise.reject(fail('invalid-handle', "Invalid handle: it was released."));}
-            return invoke(method, [id, ...args], [], new Error(), controls);
-        };
-        // Calls with mapping options, whose signal and progress callback stay on this side (see takeControls).
-        // `lead` is what comes first: k or a palette, checked before the options, as in the main entry. `keys` are the options the
-        // method takes, and `shape` the image of this handle (see imageShape).
-        const withControls = (method, leading, mapOptions, keys, lead) => {
-            let taken;
-            try {
-                if (lead === 'palette') {checkPalette(leading[0]);} else {checkK(leading[0]);}
-                taken = takeControls(mapOptions, keys, shape);
-            } catch (error) {return Promise.reject(error);}
-            // A palette with no colours is wrong only if the image has pixels to map to it, which the thread knows (this side keeps
-            // the image's size only). So with a signal already aborted, the thread checks the call, as the functions do, and the abort
-            // is reported when that finds nothing wrong.
-            if (lead === 'palette' && leading[0].length === 0 && taken.signal && taken.signal.aborted) {
-                const aborted = taken.signal;
-                return use(method, [...leading, taken.options], {check: true}).then(() => {throw abortReason(aborted);}, (error) => {
-                    if (isCodedError(error) && error.argument !== undefined) {throw error;}
-                    throw abortReason(aborted);
-                });
-            }
-            return use(method, [...leading, taken.options], {signal: taken.signal, onProgress: taken.onProgress});
-        };
-        // The cuts take no options (the handle's clustering already says how it was made): one passed anyway is an error,
-        // as in the main entry, rather than silently ignored.
-        const plain = (method, name, args, extra) => {
-            // k first, then the options that aren't taken, as the main entry's cuts check them
-            try {if (args.length > 0) {checkK(args[0]);}} catch (error) {return Promise.reject(error);}
-            return extra.some((value) => value !== undefined)
-                ? Promise.reject(fail('invalid-argument', `Invalid arguments: handle.${name} takes no options. To map pixels with options, use handle.quantize.`, 'options'))
-                : use(method, args);
-        };
-        // An image where k belongs is a mix-up between the two kinds of handle: say so, rather than "k must be an integer".
-        const imageAsK = (name, k) => looksLikeImage(k)
-            ? Promise.reject(fail('invalid-argument', `Invalid k: this handle holds an image (from worker.cluster) and maps it with ${name}(k); pass k, not an image. To map other images with a stored clustering, use worker.load(clustering).`, 'k'))
-            : null;
-        const handle = {
-            getPalette: (k, ...extra) => plain('handleGetPalette', 'getPalette', [k], extra),
-            getSwatches: (k, ...extra) => plain('handleGetSwatches', 'getSwatches', [k], extra),
-            getClusteringInfo: (...extra) => plain('handleGetClusteringInfo', 'getClusteringInfo', [], extra),
-            // Takes the signal only: the main entry's chooseFrom takes no progress callback, so one given is rejected here, by
-            // the same check.
-            chooseFrom: (palette, k, chooseOptions) => {
-                let taken;
-                try {
-                    checkChoice(palette, k);
-                    taken = takeControls(chooseOptions, ['colorSpace', 'signal']);
-                } catch (error) {return Promise.reject(error);}
-                return use('handleChooseFrom', [palette, k, taken.options], {signal: taken.signal});
-            },
-            release: async () => {
-                if (released) {return;}
-                released = true;
-                liveHandles--;
-                if (reclaim) {reclaim.unregister(handle);}
-                // If the worker has been terminated there is nothing left to free (so `await using` and
-                // terminate() can come in either order); any other failure is reported.
-                try {await invoke('release', [id], [], new Error());} catch (error) {if (error.code !== 'worker-terminated') {throw error;}}
-                stopIfAbandoned();
-            },
-        };
-        if (kind === 'image') {
-            Object.assign(handle, {
-                getClustering: (...extra) => plain('handleGetClustering', 'getClustering', [], extra),
-                quantize: (k, mapOptions) => imageAsK('quantize', k) || (async () => output(await withControls('handleQuantize', [k], mapOptions, mapKeys, 'k')))(),
-                quantizeToIndices: (k, mapOptions) => imageAsK('quantizeToIndices', k) || withControls('handleQuantizeToIndices', [k], mapOptions, mapIndexKeys, 'k'),
-                quantizeWithPalette: async (palette, mapOptions) => output(await withControls('handleQuantizeWithPalette', [palette], mapOptions, mapKeys, 'palette')),
-                quantizeToIndicesWithPalette: (palette, mapOptions) => withControls('handleQuantizeToIndicesWithPalette', [palette], mapOptions, mapIndexKeys, 'palette'),
-            });
-        }
-        if (kind === 'clustering') {
-            // The handle holds no image: each call maps the image it is given, and returns the type of that image.
-            const mapping = (name, method, mapped, keys) => (image, k, mapOptions) => {
-                if (typeof image === 'number') {return Promise.reject(fail('invalid-argument', "Invalid image: this handle holds a clustering, not an image (from worker.load); pass the image, then k.", 'image'));}
-                const origin = new Error();
-                return (async () => {
-                    if (released || !handle) {throw fail('invalid-handle', "Invalid handle: it was released.");}
-                    const bare = bareImageError(image);
-                    if (bare) {throw bare;}
-                    const checked = send(image);
-                    checkK(k);
-                    const {options, signal, onProgress} = takeControls(mapOptions, keys, imageShape(checked));
-                    if (signal && signal.aborted) {
-                        // As the functions on the worker do: a wrong argument is reported before the abort.
-                        try {
-                            await invoke(method, [id, own(checked), k, options], [], origin, {check: true});
-                        } catch (error) {
-                            if (isCodedError(error) && error.argument !== undefined) {throw error;}
-                        }
-                        throw abortReason(signal);
-                    }
-                    let sent = checked;
-                    const ahead = !ready();
-                    if (ahead) {sent = take(sent);}
-                    const result = await invoke(method, [id, sent, ahead ? own(k) : k, options], pixelBuffers(sent), origin, {signal, onProgress});
-                    return mapped ? rebuild(image)(result) : result;
-                })();
-            };
-            Object.assign(handle, {
-                quantize: mapping('quantize', 'handleQuantizeImage', true, mapKeys),
-                quantizeToIndices: mapping('quantizeToIndices', 'handleQuantizeToIndicesImage', false, mapIndexKeys),
-            });
-        }
-        // `await using handle = await worker.cluster(image)` releases it at the end of the block.
-        if (typeof Symbol.asyncDispose === 'symbol') {handle[Symbol.asyncDispose] = handle.release;}
-        if (reclaim) {reclaim.register(handle, id, handle);}
-        return handle;
-    };
-
-    // Clusters `image` and keeps it, with its clustering, in the worker.
-    instance.cluster = (image, givenOptions) => {
-        const origin = new Error();
-        return (async () => {
-            // The image is checked before the options and the abort, as the main entry does.
-            const bare = bareImageError(image);
-            if (bare) {throw bare;}
-            const checked = send(image);
-            const shape = imageShape(checked);
-            const {options, signal, onProgress} = takeControls(givenOptions, clusterKeys, shape);
-            if (signal && signal.aborted) {throw abortReason(signal);}
-            const id = nextHandle++;
-            const sent = ready() ? checked : take(checked);
-            // Counted from before the call, so an abandoned worker isn't stopped between the call settling and the handle
-            // existing (see `abandoned`).
-            liveHandles++;
-            try {
-                await invoke('cluster', [id, sent, options], pixelBuffers(sent), origin, {signal, onProgress});
-            } catch (error) {
-                liveHandles--;
-                // A cancelled call is rejected at once, but the worker may have finished it just before it heard: it
-                // would then keep the image and clustering with nobody able to release them. Releasing an unknown handle
-                // is harmless, and this message follows the cluster call in the worker's queue.
-                if (!terminated) {invoke('release', [id], [], new Error()).catch(() => {});}
-                throw error;
-            }
-            // The handle keeps the image's size, not its bytes (a transferred buffer is empty by now).
-            return makeHandle(id, 'image', rebuild(image), {...shape, data: {length: shape.data.length}});
-        })();
-    };
-
-    // Keeps a stored clustering in the worker, for cutting it and mapping images with it without sending it again.
-    instance.load = (clustering, ...extra) => {
-        const origin = new Error();
-        return (async () => {
-            // Checked, and the bytes taken, before anything is awaited (see `own`): a damaged clustering, a palette or an
-            // image is reported here, and nothing is posted.
-            if (extra.length > 0) {throw fail('invalid-argument', "Invalid arguments: load takes the clustering only. Options go to the handle's methods.", 'options');}
-            readHeader(clustering);
-            const id = nextHandle++;
-            const sent = ready() ? clustering : take(clustering);
-            liveHandles++;
-            try {
-                await invoke('load', [id, sent], pixelBuffers(sent), origin);
-            } catch (error) {
-                liveHandles--;
-                if (!terminated) {invoke('release', [id], [], new Error()).catch(() => {});}
-                throw error;
-            }
-            return makeHandle(id, 'clustering');
-        })();
+        return invoke('init', [], [], origin).then(() => {});
     };
 
     // Stops the worker. Calls still waiting are rejected, and later calls fail. Every call of it returns the same promise,
@@ -844,7 +643,7 @@ const makeWorker = (options, allowScript) => {
     })();
     // An abandoned worker is stopped once nothing can use it any more (see `abandoned`).
     const stopIfAbandoned = () => {
-        if (abandoned && active === 0 && liveHandles === 0 && !terminated) {stop().catch(() => {});}
+        if (abandoned && active === 0 && !terminated) {stop().catch(() => {});}
     };
     instance.terminate = stop;
     // `await using worker = createWorker()` terminates it at the end of the block.
@@ -871,8 +670,6 @@ export const terminate = async () => {
 export const init = (...args) => sharedWorker().init(...args);
 export const buildClustering = (...args) => sharedWorker().buildClustering(...args);
 export const buildPalette = (...args) => sharedWorker().buildPalette(...args);
-export const buildSwatches = (...args) => sharedWorker().buildSwatches(...args);
 export const quantize = (...args) => sharedWorker().quantize(...args);
-export const quantizeWithPalette = (...args) => sharedWorker().quantizeWithPalette(...args);
 export const quantizeToIndices = (...args) => sharedWorker().quantizeToIndices(...args);
-export const quantizeToIndicesWithPalette = (...args) => sharedWorker().quantizeToIndicesWithPalette(...args);
+export const chooseFrom = (...args) => sharedWorker().chooseFrom(...args);

@@ -1,55 +1,21 @@
 // Runs inside the worker started by worker.js: receives calls, runs them with the main entry, and posts results
 // back, transferring every result buffer. Imports `./index.mjs`, which exists only in dist/ (like clustering.js).
 import * as ac from './index.mjs';
-import {version, MARK, mark, revive, isPalette} from './shared.js';
+import {version, MARK, mark, revive} from './shared.js';
 
-// Images kept in the worker by `cluster`, with their clusterings, and clusterings alone from `load`, by handle id.
-const handles = new Map();
-
-const handle = (id) => {
-    const entry = handles.get(id);
-    if (!entry) {throw Object.assign(new Error("Invalid handle: it was released, or belongs to another worker."), {code: 'invalid-handle'});}
-    return entry;
-};
-
-// A palette doesn't say which colour space it was made in. A handle's palette almost always came from the handle itself,
-// so mapping with it should match in the space the handle was clustered in, as handle.quantize does, unless the caller
-// names one. Options that aren't an ordinary object are passed on as they are for the main entry to reject.
-const inClusteringSpace = async (id, options, palette) => {
-    if (options !== undefined && Object.prototype.toString.call(options) !== '[object Object]') {return options;}
-    // A Palette knows the space it was made in; the main entry uses that unless one is named.
-    if (isPalette(palette) && !(options && options.colorSpace !== undefined)) {return options;}
-    const {colorSpace} = await handle(id).clustering.getClusteringInfo();
-    return {...options, colorSpace: options && options.colorSpace !== undefined ? options.colorSpace : colorSpace};
-};
-
-// Palettes and clusterings cross the boundary as markers (shared.js): arguments are revived here, and results are marked
-// before they are posted.
-// The functions of the main entry, by name (not its classes and constants).
-const functions = Object.fromEntries(Object.entries(ac).filter(([name, value]) => typeof value === 'function' && !/^[A-Z]/.test(name)));
-
+// The engine calls, by name. Palettes and clusterings cross the boundary as markers (shared.js): arguments are revived
+// here, and results are marked before they are posted.
 const methods = {
-    ...functions,
     // The first message every worker entry sends: which version this script is.
     handshake: async () => version,
-    cluster: async (id, image, options) => {
-        handles.set(id, {image, clustering: await ac.buildClustering(image, options)});
-    },
-    load: async (id, clustering) => {handles.set(id, {clustering: new ac.Clustering(clustering)});},
-    release: async (id) => {handles.delete(id);},
-    handleGetClustering: async (id) => new ac.Clustering(handle(id).clustering),
-    handleGetPalette: async (id, k) => handle(id).clustering.getPalette(k),
-    handleGetSwatches: async (id, k) => handle(id).clustering.getSwatches(k),
-    handleGetClusteringInfo: async (id) => handle(id).clustering.getClusteringInfo(),
-    handleChooseFrom: async (id, palette, k, options) => handle(id).clustering.chooseFrom(palette, k, options),
-    handleQuantize: async (id, k, options) => handle(id).clustering.quantize(handle(id).image, k, options),
-    handleQuantizeToIndices: async (id, k, options) => handle(id).clustering.quantizeToIndices(handle(id).image, k, options),
-    handleQuantizeImage: async (id, image, k, options) => handle(id).clustering.quantize(image, k, options),
-    handleQuantizeToIndicesImage: async (id, image, k, options) => handle(id).clustering.quantizeToIndices(image, k, options),
-    handleQuantizeWithPalette: async (id, palette, options) => ac.quantizeWithPalette(handle(id).image, palette, await inClusteringSpace(id, options, palette)),
-    handleQuantizeToIndicesWithPalette: async (id, palette, options) => ac.quantizeToIndicesWithPalette(handle(id).image, palette, await inClusteringSpace(id, options, palette)),
+    // init({ wasm }) is the worker's first call when the caller gave one; init() waits for the module.
+    init: (options) => ac.init(options),
+    buildClustering: ac.buildClustering,
+    buildPalette: ac.buildPalette,
+    quantize: ac.quantize,
+    quantizeToIndices: ac.quantizeToIndices,
+    chooseFrom: ac.chooseFrom,
 };
-
 // The buffers in a result, to transfer rather than copy. Results are freshly allocated, so nothing here uses them.
 const buffers = (value) => {
     if (ArrayBuffer.isView(value)) {return [value.buffer];}
@@ -61,12 +27,7 @@ const buffers = (value) => {
 };
 
 // Where the options sit among each method's arguments, to give them the call's signal and progress callback.
-const optionsIndex = {
-    buildClustering: 1, buildPalette: 2, buildSwatches: 2, quantize: 2, quantizeWithPalette: 2,
-    quantizeToIndices: 2, quantizeToIndicesWithPalette: 2,
-    cluster: 2, handleQuantize: 2, handleQuantizeToIndices: 2, handleQuantizeWithPalette: 2, handleQuantizeToIndicesWithPalette: 2,
-    handleChooseFrom: 3, handleQuantizeImage: 3, handleQuantizeToIndicesImage: 3,
-};
+const optionsIndex = {buildClustering: 1, buildPalette: 2, quantize: 2, quantizeToIndices: 2, chooseFrom: 3};
 
 // One AbortController per call that can be cancelled, by call id. It exists from the moment the call arrives, so a call
 // still waiting its turn can be cancelled and never starts.
