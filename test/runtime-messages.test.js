@@ -63,7 +63,7 @@ describe('load failures in other runtimes', () => {
         // Node itself fits in 6 GB of address space; the module's reservation (about 10 GB) doesn't.
         const output = runScript(`
             const { buildPalette } = await import(${JSON.stringify(entry)});
-            const error = await buildPalette(new Uint8Array(16), 2).catch((caught) => caught);
+            const error = await buildPalette({ data: new Uint8Array(16), format: 'rgba', width: 2, height: 2 }, 2).catch((caught) => caught);
             console.log(JSON.stringify({ code: error && error.code, message: error && error.message }));
         `, (file) => ['sh', ['-c', `ulimit -v 6000000 && exec "${process.execPath}" "${file}"`]]);
         const last = output.trim().split('\n').pop();

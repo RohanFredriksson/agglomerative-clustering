@@ -8,6 +8,7 @@ import * as dropIn from '../dist/worker.mjs';
 import { createWorker } from '../dist/worker.mjs';
 import { KODAK_IMAGES, ensureImage, getImageRgba } from '../fixtures/kodak.js';
 import { timeLimit } from './timeout.js';
+import { plain } from './image.js';
 
 // Swaps bytes 0 and 2 of every 4-byte pixel: RGBA to BGRA, and back.
 const toBgra = (pixels) => {
@@ -29,8 +30,6 @@ const opaque = synthetic.map((v, i) => i % 4 === 3 ? 255 : v);
 
 const optionSets = [{}, { colorSpace: 'oklab' }, { precision: 6 }, { alpha: 'ignore' }, { transparent: true }, { transparent: 200 }];
 const ditherSets = [false, true, 'atkinson', 'ordered', { method: 'ordered', steps: 8 }];
-// The options of mapping alone: the clustering options other than colorSpace don't apply.
-const mapOnly = (o) => o.colorSpace ? { colorSpace: o.colorSpace } : {};
 
 const pair = (data, w, h) => ({
     rgba: { data, format: 'rgba', width: w, height: h },
@@ -57,7 +56,7 @@ const small = ['synthetic', 'opaque'];
 describe('BGRA input behaves as the same image in RGBA', () => {
 
     it('clusters BGRA exactly as RGBA', () => {
-        for (const [name, o, fromRgba, fromBgra] of clustered) {expect(compare(fromBgra, fromRgba), `${name} ${JSON.stringify(o)}`).toBe(0);}
+        for (const [name, o, fromRgba, fromBgra] of clustered) {expect(compare(fromBgra.bytes, fromRgba.bytes), `${name} ${JSON.stringify(o)}`).toBe(0);}
     });
 
     it('cuts, weighs and describes BGRA as RGBA', async () => {
@@ -65,30 +64,29 @@ describe('BGRA input behaves as the same image in RGBA', () => {
             const { rgba, bgra } = images[name];
             for (const o of optionSets) {
                 const label = `${name} ${JSON.stringify(o)}`;
-                expect(await ac.buildPalette(bgra, 16, o), label).toEqual(await ac.buildPalette(rgba, 16, o));
-                expect(await ac.buildSwatches(bgra, 16, o), label).toEqual(await ac.buildSwatches(rgba, 16, o));
+                expect(plain(await ac.buildPalette(bgra, 16, o)), label).toEqual(plain(await ac.buildPalette(rgba, 16, o)));
             }
         }
         for (const [name, o, fromRgba, fromBgra] of clustered) {
-            expect(await fromBgra.getClusteringInfo(), `${name} ${JSON.stringify(o)}`).toEqual(await fromRgba.getClusteringInfo());
+            expect(fromBgra.getClusteringInfo(), `${name} ${JSON.stringify(o)}`).toEqual(fromRgba.getClusteringInfo());
+            expect(plain(fromBgra.getSwatches(16)), `${name} ${JSON.stringify(o)}`).toEqual(plain(fromRgba.getSwatches(16)));
         }
     });
 
     it('indexes BGRA as RGBA', async () => {
         for (const [name, o, clustering] of clustered) {
             const { rgba, bgra } = images[name];
-            const palette = await clustering.getPalette(12);
+            const palette = clustering.getPalette(12);
             const transparent = o.transparent ? { transparent: o.transparent } : {};
             for (const dither of ditherSets) {
                 const label = `${name} ${JSON.stringify(o)} ${JSON.stringify(dither)}`;
                 const calls = [
-                    (image) => clustering.quantizeToIndices(image, 16, { ...mapOnly(o), dither, ...transparent }),
-                    (image) => ac.quantizeToIndicesWithPalette(image, palette, { ...mapOnly(o), dither, ...transparent }),
+                    (image) => ac.quantizeToIndices(image, palette, { dither, ...transparent }),
                 ];
                 if (small.includes(name)) {calls.push((image) => ac.quantizeToIndices(image, 16, { ...o, dither }));}
                 for (const call of calls) {
                     const expected = await call(rgba), actual = await call(bgra);
-                    expect(actual.palette, label).toEqual(expected.palette);
+                    expect(actual.palette.toJSON(), label).toEqual(expected.palette.toJSON());
                     expect(compare(actual.indices, expected.indices), label).toBe(0);
                     expect(actual.transparentIndex, label).toBe(expected.transparentIndex);
                 }
@@ -99,12 +97,11 @@ describe('BGRA input behaves as the same image in RGBA', () => {
     it('maps BGRA to the RGBA result with R and B swapped', async () => {
         for (const [name, o, clustering] of clustered) {
             const { rgba, bgra } = images[name];
-            const palette = await clustering.getPalette(12);
+            const palette = clustering.getPalette(12);
             for (const dither of ditherSets) {
                 const label = `${name} ${JSON.stringify(o)} ${JSON.stringify(dither)}`;
                 const calls = [
-                    (image) => clustering.quantize(image, 16, { ...mapOnly(o), dither }),
-                    (image) => ac.quantizeWithPalette(image, palette, { ...mapOnly(o), dither }),
+                    (image) => ac.quantize(image, palette, { dither }),
                 ];
                 if (small.includes(name)) {calls.push((image) => ac.quantize(image, 16, { ...o, dither }));}
                 for (const call of calls) {
@@ -122,8 +119,8 @@ describe('BGRA input behaves as the same image in RGBA', () => {
         const { bgra } = images.synthetic;
         const controls = () => ({ signal: new AbortController().signal, onProgress: () => {} });
         for (const o of optionSets) {
-            expect(await ac.buildClustering(bgra, { ...o, ...controls() })).toEqual(await ac.buildClustering(bgra, o));
-            expect(await ac.buildPalette(bgra, 16, { ...o, ...controls() })).toEqual(await ac.buildPalette(bgra, 16, o));
+            expect(plain(await ac.buildClustering(bgra, { ...o, ...controls() }))).toEqual(plain(await ac.buildClustering(bgra, o)));
+            expect(plain(await ac.buildPalette(bgra, 16, { ...o, ...controls() }))).toEqual(plain(await ac.buildPalette(bgra, 16, o)));
             expect((await ac.quantize(bgra, 16, { ...o, dither: true, ...controls() })).data).toEqual((await ac.quantize(bgra, 16, { ...o, dither: true })).data);
             expect((await ac.quantizeToIndices(bgra, 16, { ...o, ...controls() })).indices).toEqual((await ac.quantizeToIndices(bgra, 16, o)).indices);
         }
@@ -134,23 +131,23 @@ describe('BGRA input behaves as the same image in RGBA', () => {
         const big = new Uint8ClampedArray(bytes.length + 16);
         big.set(bytes, 8);
         const view = new Uint8ClampedArray(big.buffer, 8, bytes.length);
-        expect(await ac.buildPalette({ data: view, format: 'bgra' }, 16)).toEqual(await ac.buildPalette({ data: new Uint8Array(bytes), format: 'bgra' }, 16));
+        expect(plain(await ac.buildPalette({ data: view, format: 'bgra', width, height }, 16))).toEqual(plain(await ac.buildPalette({ data: new Uint8Array(bytes), format: 'bgra', width, height }, 16)));
     });
 
     it('handles empty and fully transparent BGRA images', async () => {
-        expect((await ac.buildPalette({ data: new Uint8Array(0), format: 'bgra' }, 4)).length).toBe(0);
-        const clear = { data: new Uint8Array([10, 20, 30, 0, 40, 50, 60, 0]), format: 'bgra' };
-        expect((await ac.buildPalette(clear, 4)).length).toBe(0);
-        await expect(ac.quantizeWithPalette(clear, new Uint8Array(0))).resolves.toBeTruthy();
-        const visible = { data: new Uint8Array([10, 20, 30, 255]), format: 'bgra' };
-        await expect(ac.quantizeWithPalette(visible, new Uint8Array(0))).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette' });
+        expect((await ac.buildPalette({ data: new Uint8Array(0), format: 'bgra', width: 0, height: 0 }, 4)).size).toBe(0);
+        const clear = { data: new Uint8Array([10, 20, 30, 0, 40, 50, 60, 0]), format: 'bgra', width: 2, height: 1 };
+        expect((await ac.buildPalette(clear, 4)).size).toBe(0);
+        await expect(ac.quantize(clear, new Uint8Array(0))).resolves.toBeTruthy();
+        const visible = { data: new Uint8Array([10, 20, 30, 255]), format: 'bgra', width: 1, height: 1 };
+        await expect(ac.quantize(visible, new Uint8Array(0))).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette' });
     });
 
     it('maps its own BGRA output back to itself', async () => {
         const { bgra } = images.synthetic;
         const palette = await ac.buildPalette(bgra, 8);
-        const once = await ac.quantizeWithPalette(bgra, palette);
-        const twice = await ac.quantizeWithPalette(once, palette);
+        const once = await ac.quantize(bgra, palette);
+        const twice = await ac.quantize(once, palette);
         expect(twice.format).toBe('bgra');
         expect(twice.data).toEqual(once.data);
     });
@@ -179,16 +176,13 @@ describe('BGRA through the worker entry', () => {
         expect(indexed.transparentIndex).toBe(expected.transparentIndex);
     });
 
-    it('serves a BGRA handle as the main entry does', async () => {
+    it('builds a BGRA clustering and maps with a palette as the main entry does', async () => {
         const { bgra } = images.synthetic;
-        const handle = await worker.cluster(bgra);
-        const clustering = await ac.buildClustering(bgra);
-        expect(compare(await handle.getClustering(), clustering)).toBe(0);
-        const fromHandle = await handle.quantize(8);
-        expect(fromHandle.format).toBe('bgra');
-        expect(compare(fromHandle.data, (await clustering.quantize(bgra, 8)).data)).toBe(0);
+        expect(compare((await worker.buildClustering(bgra)).bytes, (await ac.buildClustering(bgra)).bytes)).toBe(0);
         const palette = await ac.buildPalette(bgra, 5);
-        expect(compare((await handle.quantizeWithPalette(palette)).data, (await ac.quantizeWithPalette(bgra, palette)).data)).toBe(0);
+        const result = await worker.quantize(bgra, palette);
+        expect(result.format).toBe('bgra');
+        expect(compare(result.data, (await ac.quantize(bgra, palette)).data)).toBe(0);
     });
 
     it('moves a BGRA image with transfer: true and gives the same result', async () => {
@@ -210,14 +204,14 @@ describe('BGRA validation', () => {
 
     for (const [entry, api] of [['main', ac], ['worker', dropIn]]) {
         it(`reports bad BGRA images from the ${entry} entry`, async () => {
-            await expect(api.buildPalette({ data: new Uint8Array(6), format: 'bgra' }, 2)).rejects.toMatchObject({
+            await expect(api.buildPalette({ data: new Uint8Array(6), format: 'bgra', width: 1, height: 1 }, 2)).rejects.toMatchObject({
                 message: "Invalid image data: length must be a multiple of 4 for 'bgra'.", code: 'invalid-argument', argument: 'image',
             });
-            await expect(api.buildPalette({ data: new Uint8Array(8), format: 'argb' }, 2)).rejects.toMatchObject({
+            await expect(api.buildPalette({ data: new Uint8Array(8), format: 'argb', width: 2, height: 1 }, 2)).rejects.toMatchObject({
                 message: "Invalid format: got 'argb'; it must be 'rgb', 'rgba', 'bgra', 'rgbx' or 'bgrx'. Cairo and node-canvas ARGB32 is BGRA in memory on little-endian machines, and premultiplied: pass it as 'bgra' with premultiplied: true (see Input in the API docs).", code: 'invalid-argument', argument: 'image',
             });
             await expect(api.quantize({ data: new Uint8Array(16), format: 'bgra' }, 2, { dither: true })).rejects.toMatchObject({
-                code: 'invalid-argument', argument: 'options.width',
+                code: 'invalid-argument', argument: 'image', message: expect.stringContaining('it has no width and height'),
             });
         });
     }
@@ -273,18 +267,16 @@ describe('rgbx and bgrx behave as the same pixels in RGB', () => {
             for (const o of withoutTransparent[name]) {
                 const label = `${name} ${order}x ${fourth} ${JSON.stringify(o)}`;
                 const fromRgb = await ac.buildClustering(rgb, o), fromX = await ac.buildClustering(x, o);
-                expect(compare(fromX, fromRgb), label).toBe(0);
-                expect(await fromX.getClusteringInfo(), label).toEqual(await fromRgb.getClusteringInfo());
-                expect(await fromX.getPalette(16), label).toEqual(await fromRgb.getPalette(16));
-                expect(await fromX.getSwatches(16), label).toEqual(await fromRgb.getSwatches(16));
-                const indexed = await fromX.quantizeToIndices(x, 16, { ...mapOnly(o) });
-                const expected = await fromRgb.quantizeToIndices(rgb, 16, { ...mapOnly(o) });
+                expect(compare(fromX.bytes, fromRgb.bytes), label).toBe(0);
+                expect(fromX.getClusteringInfo(), label).toEqual(fromRgb.getClusteringInfo());
+                expect(plain(fromX.getSwatches(16)), label).toEqual(plain(fromRgb.getSwatches(16)));
+                const indexed = await ac.quantizeToIndices(x, fromX.getPalette(16));
+                const expected = await ac.quantizeToIndices(rgb, fromRgb.getPalette(16));
                 expect(indexed.transparentIndex, label).toBe(null);
-                expect(indexed.palette, label).toEqual(expected.palette);
+                expect(indexed.palette.toJSON(), label).toEqual(expected.palette.toJSON());
                 expect(compare(indexed.indices, expected.indices), label).toBe(0);
                 if (small.includes(name)) {
-                    expect(await ac.buildPalette(x, 16, o), label).toEqual(await ac.buildPalette(rgb, 16, o));
-                    expect(await ac.buildSwatches(x, 16, o), label).toEqual(await ac.buildSwatches(rgb, 16, o));
+                    expect(plain(await ac.buildPalette(x, 16, o)), label).toEqual(plain(await ac.buildPalette(rgb, 16, o)));
                     const oneShot = await ac.quantizeToIndices(x, 16, o);
                     expect(oneShot.transparentIndex, label).toBe(null);
                     expect(compare(oneShot.indices, (await ac.quantizeToIndices(rgb, 16, o)).indices), label).toBe(0);
@@ -297,12 +289,11 @@ describe('rgbx and bgrx behave as the same pixels in RGB', () => {
         for (const [name, order, fourth] of variants) {
             const rgb = rgbOf(name), x = xOf(name, order, fourth);
             const clustering = await ac.buildClustering(rgb);
-            const palette = await clustering.getPalette(12);
+            const palette = clustering.getPalette(12);
             for (const dither of ditherSets) {
                 const label = `${name} ${order}x ${fourth} ${JSON.stringify(dither)}`;
                 const calls = [
-                    (image) => clustering.quantize(image, 16, { dither }),
-                    (image) => ac.quantizeWithPalette(image, palette, { dither }),
+                    (image) => ac.quantize(image, palette, { dither }),
                 ];
                 if (small.includes(name)) {calls.push((image) => ac.quantize(image, 16, { dither }));}
                 for (const call of calls) {
@@ -318,12 +309,12 @@ describe('rgbx and bgrx behave as the same pixels in RGB', () => {
     it('maps a bgrx result back to itself when read as bgra', async () => {
         const x = xOf('synthetic', 'bgr', 0);
         const palette = await ac.buildPalette(x, 8);
-        const once = await ac.quantizeWithPalette(x, palette, { dither: true });
-        const again = await ac.quantizeWithPalette({ ...once, format: 'bgra' }, palette, { dither: true });
+        const once = await ac.quantize(x, palette, { dither: true });
+        const again = await ac.quantize({ ...once, format: 'bgra' }, palette, { dither: true });
         expect(compare(again.data, once.data)).toBe(0);
     });
 
-    it('gives the same bgrx results through the worker, a handle and the sliced path', async () => {
+    it('gives the same bgrx results through the worker and the sliced path', async () => {
         const worker = createWorker();
         try {
             const x = xOf('synthetic', 'bgr', 0);
@@ -331,11 +322,10 @@ describe('rgbx and bgrx behave as the same pixels in RGB', () => {
             const main = await ac.quantize(x, 8, { dither: true });
             expect(compare((await worker.quantize(x, 8, { dither: true })).data, main.data)).toBe(0);
             expect(compare((await ac.quantize(x, 8, { dither: true, ...controls })).data, main.data)).toBe(0);
-            const handle = await worker.cluster(x);
-            expect(compare(await handle.getClustering(), await ac.buildClustering(x))).toBe(0);
-            const fromHandle = await handle.quantize(8);
-            expect(fromHandle.format).toBe('bgrx');
-            expect(compare(fromHandle.data, (await ac.quantize(x, 8)).data)).toBe(0);
+            expect(compare((await worker.buildClustering(x)).bytes, (await ac.buildClustering(x)).bytes)).toBe(0);
+            const fromWorker = await worker.quantize(x, 8);
+            expect(fromWorker.format).toBe('bgrx');
+            expect(compare(fromWorker.data, (await ac.quantize(x, 8)).data)).toBe(0);
         } finally {
             worker.terminate();
         }
@@ -383,7 +373,7 @@ describe('ImageData validation and image hints', () => {
 
     it('still accepts a real node-canvas ImageData', async () => {
         const real = new ImageData(new Uint8ClampedArray(images.synthetic.rgba.data), width, height);
-        for (const [entry, api] of entries) {expect((await api.buildPalette(real, 4)).length, entry).toBeGreaterThan(0);}
+        for (const [entry, api] of entries) {expect((await api.buildPalette(real, 4)).size, entry).toBeGreaterThan(0);}
     });
 
     it('hints at the right format name', async () => {
@@ -417,7 +407,7 @@ describe('ImageData validation and image hints', () => {
         for (const [, api] of entries) {
             const data = new Uint8Array(16);
             structuredClone(data.buffer, { transfer: [data.buffer] });
-            messages.push(await api.buildPalette({ data, format: 'bgra' }, 2).catch((error) => error.message));
+            messages.push(await api.buildPalette({ data, format: 'bgra', width: 2, height: 2 }, 2).catch((error) => error.message));
         }
         expect(messages[1]).toBe(messages[0]);
     });

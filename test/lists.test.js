@@ -8,10 +8,10 @@ import * as workerEntry from '../dist/worker.mjs';
 afterAll(() => workerEntry.terminate());
 
 const pixels = new Uint8Array([200, 30, 30, 255, 30, 200, 30, 128, 30, 30, 200, 255, 220, 220, 40, 255]);
-const imageIn = (format) => format === 'rgba' ? { data: pixels, format, width: 2 }
-    : format === 'bgra' || format === 'bgrx' ? { data: pixels.map((v, i) => i % 4 === 0 ? pixels[i + 2] : i % 4 === 2 ? pixels[i - 2] : v), format, width: 2 }
-    : format === 'rgbx' ? { data: pixels, format, width: 2 }
-    : { data: pixels.filter((_, i) => i % 4 !== 3), format, width: 2 };
+const imageIn = (format) => format === 'rgba' ? { data: pixels, format, width: 2, height: 2 }
+    : format === 'bgra' || format === 'bgrx' ? { data: pixels.map((v, i) => i % 4 === 0 ? pixels[i + 2] : i % 4 === 2 ? pixels[i - 2] : v), format, width: 2, height: 2 }
+    : format === 'rgbx' ? { data: pixels, format, width: 2, height: 2 }
+    : { data: pixels.filter((_, i) => i % 4 !== 3), format, width: 2, height: 2 };
 
 describe('exported lists of names', () => {
 

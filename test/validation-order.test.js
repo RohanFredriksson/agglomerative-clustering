@@ -5,8 +5,10 @@ import { describe, it, expect, afterAll } from 'vitest';
 import * as main from '../dist/index.mjs';
 import * as workerEntry from '../dist/worker.mjs';
 import { timeLimit } from './timeout.js';
+import { rgba } from './image.js';
 
-const image = new Uint8Array(4 * 16).fill(100);
+const bytes = new Uint8Array(4 * 16).fill(100);
+const image = rgba(bytes, 4);
 const aborted = () => {const controller = new AbortController(); controller.abort(); return controller.signal;};
 const own = workerEntry.createWorker();
 afterAll(() => Promise.all([own.terminate(), workerEntry.terminate()]));
@@ -20,12 +22,12 @@ const cases = {
     'a bad k and a bad onProgress': (f) => f(image, 0, { onProgress: 'x' }),
     'a bad k and a bad signal': (f) => f(image, 0, { signal: 5 }),
     'a bad image and a bad onProgress': (f) => f('nope', 4, { onProgress: 'x' }),
-    'a bad image and a bad signal': (f) => f(image.subarray(0, 5), 4, { signal: {} }),
+    'a bad image and a bad signal': (f) => f({ ...image, data: bytes.subarray(0, 5) }, 4, { signal: {} }),
     'a bad k and a bad dither object': (f) => f(image, 0, { dither: { method: 'zzz' } }),
     'a bad k and an aborted signal': (f) => f(image, 0, { signal: aborted() }),
-    'a bad image and an aborted signal': (f) => f({ data: image, format: 'nope' }, 4, { signal: aborted() }),
+    'a bad image and an aborted signal': (f) => f({ ...image, format: 'nope' }, 4, { signal: aborted() }),
 };
-const functions = ['buildPalette', 'buildSwatches', 'quantize', 'quantizeToIndices'];
+const functions = ['buildPalette', 'quantize', 'quantizeToIndices'];
 
 describe('with two mistakes, the worker entry reports the one the main entry does', () => {
     for (const [name, call] of Object.entries(cases)) {
@@ -40,19 +42,20 @@ describe('with two mistakes, the worker entry reports the one the main entry doe
         }
     }
 
-    it('quantizeWithPalette: a bad palette and a bad signal, or an aborted one', async () => {
-        for (const call of [(f) => f(image, 'nope', { signal: 5 }), (f) => f(image, 'nope', { signal: aborted() })]) {
-            const expected = await outcome(() => call(main.quantizeWithPalette));
-            expect(await outcome(() => call(own.quantizeWithPalette))).toEqual(expected);
+    it('quantize with a palette: a bad palette and a bad signal, or an aborted one', async () => {
+        for (const call of [(f) => f(image, [1, 2], { signal: 5 }), (f) => f(image, [1, 2], { signal: aborted() })]) {
+            const expected = await outcome(() => call(main.quantize));
+            expect(expected).toMatchObject({ code: 'invalid-argument', argument: 'palette' });
+            expect(await outcome(() => call(own.quantize))).toEqual(expected);
         }
     });
 
     it('a function that only maps pixels rejects an onProgress that isn\'t a function with the main entry\'s message', async () => {
         const palette = new Uint8Array([0, 0, 0, 255, 255, 255]);
         const call = (f) => f(image, palette, { onProgress: 5 });
-        const expected = await outcome(() => call(main.quantizeWithPalette));
+        const expected = await outcome(() => call(main.quantize));
         expect(expected).toMatchObject({ code: 'invalid-argument', argument: 'options.onProgress' });
-        expect(await outcome(() => call(own.quantizeWithPalette))).toEqual(expected);
+        expect(await outcome(() => call(own.quantize))).toEqual(expected);
     });
 
 });
@@ -61,8 +64,10 @@ describe('chooseFrom', () => {
 
     it('a bad k with an aborted signal rejects on k', async () => {
         const clustering = await main.buildClustering(image);
-        const error = await clustering.chooseFrom(new Uint8Array(30), 0, { signal: aborted() }).then(() => null, (reason) => reason);
-        expect(error).toMatchObject({ code: 'invalid-argument', argument: 'k' });
+        for (const api of [main, own]) {
+            const error = await api.chooseFrom(clustering, new Uint8Array(30), 0, { signal: aborted() }).then(() => null, (reason) => reason);
+            expect(error).toMatchObject({ code: 'invalid-argument', argument: 'k' });
+        }
     });
 
 });
@@ -81,7 +86,7 @@ describe('an aborted signal with nothing else wrong', () => {
     it('settles without waiting for a long call already running in the worker', async () => {
         const busy = workerEntry.createWorker();
         try {
-            const noise = new Uint8Array(4 * 700 * 700).map(() => (Math.random() * 256) | 0);
+            const noise = rgba(new Uint8Array(4 * 700 * 700).map(() => (Math.random() * 256) | 0), 700);
             await busy.buildPalette(image, 2);                                   // the worker is up
             let longDone = false;
             // A clustering run in slices (it has a progress callback), so the thread reads messages between them; one run in
@@ -100,9 +105,9 @@ describe('an aborted signal with nothing else wrong', () => {
         const moving = workerEntry.createWorker({ transfer: true });
         try {
             const pixels = new Uint8Array(4 * 16).fill(50);
-            await expect(moving.buildPalette(pixels, 4, { signal: aborted() })).rejects.toMatchObject({ name: 'AbortError' });
+            await expect(moving.buildPalette(rgba(pixels, 4), 4, { signal: aborted() })).rejects.toMatchObject({ name: 'AbortError' });
             expect(pixels.length).toBe(64);
-            await expect(moving.buildPalette(pixels.subarray(0, 5), 4, { signal: aborted() })).rejects.toMatchObject({ argument: 'image' });
+            await expect(moving.buildPalette(rgba(pixels.subarray(0, 5), 1, 1), 4, { signal: aborted() })).rejects.toMatchObject({ argument: 'image' });
             expect(pixels.length).toBe(64);
         } finally {
             await moving.terminate();

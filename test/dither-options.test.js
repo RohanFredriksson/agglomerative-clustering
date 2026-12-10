@@ -13,7 +13,7 @@ for (let y = 0; y < height; y++) {
         gradient.set([Math.round(x / (width - 1) * 255), Math.round(y / (height - 1) * 255), 96 + ((x * 7 + y * 3) % 64), 255], 4 * (y * width + x));
     }
 }
-const image = { data: gradient, format: 'rgba', width };
+const image = { data: gradient, format: 'rgba', width, height };
 const run = (dither) => quantize(image, 8, { dither }).then((result) => result.data);
 
 describe('dither option forms', () => {
@@ -85,7 +85,7 @@ describe('dither option forms', () => {
                 expect(main).toMatchObject({ code: 'invalid-argument', argument: 'options.dither' });
                 // Both calls at once, each with its handler attached straight away: one rejecting before the other is awaited
                 // must not be an unhandled rejection.
-                const errors = await Promise.all([workerGetClustering(image, { dither }), worker.cluster(image, { dither })].map((call) => call.catch((e) => e)));
+                const errors = await Promise.all([workerGetClustering(image, { dither }), worker.buildClustering(image, { dither })].map((call) => call.catch((e) => e)));
                 for (const error of errors) {
                     expect(error).toMatchObject({ code: 'invalid-argument', argument: 'options.dither', message: main.message });
                 }
@@ -99,12 +99,6 @@ describe('dither option forms', () => {
         await expect(run(() => 'ordered')).rejects.toThrow('got a function;');
         await expect(run(Symbol('ordered'))).rejects.toThrow('got a symbol;');
         await expect(run(10n)).rejects.toThrow('got a bigint;');
-    });
-
-    it('needs a width for every method', async () => {
-        for (const dither of ['ordered', { method: 'atkinson' }]) {
-            await expect(quantize(gradient, 8, { dither })).rejects.toMatchObject({ code: 'invalid-argument', argument: 'options.width' });
-        }
     });
 
     it('reads the dither object at call time', async () => {

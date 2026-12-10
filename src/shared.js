@@ -192,7 +192,7 @@ const checkPremultiplied = (image) => {
 };
 
 // Everything checked about an image object whose data is a Uint8Array or Uint8ClampedArray, in this order: format, data length,
-// width and height, unknown keys, premultiplied. The main entry and the worker entry (before it posts) both run it, so their errors
+// width and height (unknown keys first when either is missing), unknown keys, premultiplied. The main entry and the worker entry (before it posts) both run it, so their errors
 // are identical. Returns the premultiplied flag.
 export const checkImageObject = (image) => {
     if (!imageFormats.includes(image.format)) {
@@ -204,6 +204,8 @@ export const checkImageObject = (image) => {
     }
     const pixels = image.data.length / stride;
     if (image.width === undefined || image.height === undefined) {
+        // A misspelt size ({ widht }) is the likeliest reason it is missing, so the unknown key's hint comes first.
+        checkImageKeys(image);
         const missing = image.width === undefined && image.height === undefined ? 'width and height' : image.width === undefined ? 'width' : 'height';
         throw fail('invalid-argument', `Invalid image: it has no ${missing}. An image object says its size: { data, format, width, height }.`, 'image');
     }

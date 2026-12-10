@@ -6,12 +6,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { Clustering } from '../dist/index.mjs';
+import { Clustering, quantize } from '../dist/index.mjs';
 
 // The weight of each colour in a cut, from the swatches (the weights alone used to be a function of their own).
-const weightsOf = async (clustering, k) => (await clustering.getSwatches(k)).weights;
+const weightsOf = (clustering, k) => clustering.getSwatches(k).weights;
 
-import { fixtureImage, sizes } from '../fixtures/clusterings/image.js';
+import { fixtureImage, sizes, width, height } from '../fixtures/clusterings/image.js';
 
 const folder = resolve(dirname(fileURLToPath(import.meta.url)), '../fixtures/clusterings');
 const versions = readdirSync(folder).filter((name) => /^v\d+\.bin$/.test(name)).map((name) => Number(name.slice(1, -4))).sort((a, b) => a - b);
@@ -41,32 +41,34 @@ describe.each(versions.filter((version) => version >= 2))('format version %i', (
 
     it('gives the palettes of the release that wrote it', async () => {
         for (const k of sizes) {
-            const palette = await clustering.getPalette(k);
-            expect(Array.from(palette)).toEqual(palettes[k]);
+            expect(Array.from(clustering.getPalette(k).bytes)).toEqual(palettes[k]);
         }
     });
 
     it('quantizes with it', async () => {
-        const result = await clustering.quantize(fixtureImage(), 8);
-        expect(result.length).toBe(fixtureImage().length);
+        const image = fixtureImage();
+        const result = await quantize({ data: image, format: 'rgba', width, height }, clustering.getPalette(8));
+        expect(result.data.length).toBe(image.length);
     });
 
     if (version >= 3) {
         it('gives the weights and error curve of the release that wrote it', async () => {
             for (const k of sizes) {expect(Array.from(await weightsOf(clustering, k))).toEqual(weights[k]);}
-            expect(Array.from((await clustering.getClusteringInfo()).mse)).toEqual(mse);
+            expect(Array.from(clustering.getClusteringInfo().mse)).toEqual(mse);
         });
     } else {
         it('has no weights or error curve, so the functions that report them reject it', async () => {
-            await expect(weightsOf(clustering, 4)).rejects.toThrow('has no weights');
-            await expect(clustering.getClusteringInfo()).rejects.toMatchObject({ code: 'unsupported-version', argument: 'clustering' });
-            await expect(clustering.getClusteringInfo()).rejects.toThrow('has no weights');
+            expect(() => weightsOf(clustering, 4)).toThrow('has no weights');
+            expect(() => clustering.getClusteringInfo()).toThrow(expect.objectContaining({ code: 'unsupported-version', argument: 'clustering' }));
+            expect(() => clustering.getClusteringInfo()).toThrow('has no weights');
         });
     }
 
     it('starts with the magic byte and its version', () => {
-        expect([clustering[0], clustering[1]]).toEqual([0xAC, version]);
-        expect([4, 7]).toContain(clustering.length % 9);
+        const { bytes } = clustering;
+        expect([bytes[0], bytes[1]]).toEqual([0xAC, version]);
+        expect([4, 7]).toContain(bytes.length % 9);
+        expect(clustering.formatVersion).toBe(version);
     });
 
 });
