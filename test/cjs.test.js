@@ -7,8 +7,9 @@ const require = createRequire(import.meta.url);
 
 describe('CommonJS entry', () => {
 
-    const gradient = new Uint8Array(4 * 64);
-    for (let p = 0; p < 64; p++) {gradient.set([p * 4, 255 - p * 4, (p * 37) & 255, 255], p * 4);}
+    const pixels = new Uint8Array(4 * 64);
+    const gradient = { data: pixels, format: 'rgba', width: 8, height: 8 };
+    for (let p = 0; p < 64; p++) {pixels.set([p * 4, 255 - p * 4, (p * 37) & 255, 255], p * 4);}
 
     it('loads with require and exports the same functions', () => {
         const cjs = require('../dist/index.cjs');
@@ -17,15 +18,20 @@ describe('CommonJS entry', () => {
 
     it('gives the same results as the ES module', async () => {
         const cjs = require('../dist/index.cjs');
-        expect(await cjs.buildClustering(gradient)).toEqual(await esm.buildClustering(gradient));
+        const clustering = await cjs.buildClustering(gradient);
+        expect(clustering.toJSON()).toEqual((await esm.buildClustering(gradient)).toJSON());
         expect(await cjs.quantize(gradient, 8)).toEqual(await esm.quantize(gradient, 8));
+        // the values are one class to both module systems: instanceof and the cuts work across them
+        expect(clustering).toBeInstanceOf(esm.Clustering);
+        expect(clustering.getPalette(4)).toBeInstanceOf(esm.Palette);
+        expect(await cjs.quantize(gradient, await esm.buildPalette(gradient, 4, { colorSpace: 'oklab' }))).toEqual(await esm.quantize(gradient, 4, { colorSpace: 'oklab' }));
     });
 
     it('can require the worker entry through the exports map', async () => {
         const worker = require('agglomerative-clustering/worker');
         expect(typeof worker.createWorker).toBe('function');
         try {
-            expect(await worker.buildPalette(gradient, 4)).toEqual(await esm.buildPalette(gradient, 4));
+            expect((await worker.buildPalette(gradient, 4)).toJSON()).toEqual((await esm.buildPalette(gradient, 4)).toJSON());
         } finally {
             await worker.terminate();
         }

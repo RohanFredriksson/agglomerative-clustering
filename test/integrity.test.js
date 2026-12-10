@@ -3,24 +3,26 @@
 // carry a CRC-32 (from 3.0.0-beta.2), so any such damage is reported; those from 3.0.0-beta.1 have none (zeros), and for
 // them the records are checked as they are replayed, so they can never give more than k colours or an error curve of NaN.
 import { describe, it, expect } from 'vitest';
-import { Clustering, buildClustering } from '../dist/index.mjs';
+import { Clustering, buildClustering, quantize, quantizeToIndices } from '../dist/index.mjs';
 import { timeLimit } from './timeout.js';
 
 const width = 6, height = 6;   // 36 colours, a clustering of 760 bytes: small enough to flip every bit of
-const image = new Uint8Array(width * height * 4);
+const pixels = new Uint8Array(width * height * 4);
+const image = { data: pixels, format: 'rgba', width, height };
 for (let p = 0; p < width * height; p++) {
     const x = p % width, y = Math.floor(p / width);
-    image.set([x * 40, y * 40, (x * y * 7) & 255, 255], p * 4);
+    pixels.set([x * 40, y * 40, (x * y * 7) & 255, 255], p * 4);
 }
-const clustering = await buildClustering(image);
-const colors = (await clustering.getClusteringInfo()).maxColors;
-// The methods read their receiver, so they run on any bytes (a slice, a damaged copy) through `call`: the same checks as on a
-// clustering of its own.
-const getPalette = (bytes, k) => clustering.getPalette.call(bytes, k);
-const getSwatches = (bytes, k) => clustering.getSwatches.call(bytes, k);
-const getClusteringInfo = (bytes) => clustering.getClusteringInfo.call(bytes);
-const quantizeWith = (bytes, k) => clustering.quantize.call(bytes, image, k);
-const quantizeToIndicesWith = (bytes, k) => clustering.quantizeToIndices.call(bytes, image, k);
+const made = await buildClustering(image);
+const clustering = made.bytes;
+const colors = made.maxColors;
+// Stored bytes (a slice, a damaged copy) enter through new Clustering, which checks the header and checksum; the cuts check
+// the records as they replay them. Both throw; these wrap each use so that either is a rejection.
+const getPalette = async (bytes, k) => new Clustering(bytes).getPalette(k);
+const getSwatches = async (bytes, k) => new Clustering(bytes).getSwatches(k);
+const getClusteringInfo = async (bytes) => new Clustering(bytes).getClusteringInfo();
+const quantizeWith = async (bytes, k) => quantize(image, new Clustering(bytes).getPalette(k));
+const quantizeToIndicesWith = async (bytes, k) => quantizeToIndices(image, new Clustering(bytes).getPalette(k));
 
 const crc32 = (bytes) => {
     let crc = 0xFFFFFFFF;
@@ -35,21 +37,21 @@ const storedChecksum = (bytes) => (bytes[17] | (bytes[18] << 8) | (bytes[19] << 
 // Every way of using a clustering, each expected to either work within its contract or reject with invalid-clustering.
 // Functions, so a caller can start only some of them (a started call that nobody awaits is an unhandled rejection).
 const uses = (bytes, k) => [
-    () => getPalette(bytes, k).then((palette) => {expect(palette.length / 3).toBeLessThanOrEqual(k);}),
+    () => getPalette(bytes, k).then((palette) => {expect(palette.size).toBeLessThanOrEqual(k);}),
     () => getSwatches(bytes, k).then(({ palette, shares }) => {
-        expect(palette.length / 3).toBeLessThanOrEqual(k);
+        expect(palette.size).toBeLessThanOrEqual(k);
         for (const share of shares) {expect(Number.isFinite(share)).toBe(true);}
     }),
     () => getClusteringInfo(bytes).then(({ mse }) => {for (const value of mse || []) {expect(Number.isFinite(value)).toBe(true);}}),
     () => quantizeWith(bytes, k),
-    () => quantizeToIndicesWith(bytes, k).then(({ palette }) => {expect(palette.length / 3).toBeLessThanOrEqual(k);}),
+    () => quantizeToIndicesWith(bytes, k).then(({ palette }) => {expect(palette.size).toBeLessThanOrEqual(k);}),
 ];
 
 describe('checksums', () => {
 
     it('every clustering carries the CRC-32 of its bytes', async () => {
-        for (const made of [clustering, await buildClustering(image, { colorSpace: 'oklab', precision: 5 }), await buildClustering(new Uint8Array(0))]) {
-            expect(storedChecksum(made)).toBe(crc32(made));
+        for (const { bytes } of [made, await buildClustering(image, { colorSpace: 'oklab', precision: 5 }), await buildClustering({ data: new Uint8Array(0), format: 'rgba', width: 0, height: 0 })]) {
+            expect(storedChecksum(bytes)).toBe(crc32(bytes));
         }
     });
 
@@ -66,6 +68,9 @@ describe('checksums', () => {
                     expect(error.code, `byte ${at} bit ${bit}`).toMatch(/^(invalid-clustering|unsupported-version)$/);
                 }
                 if (constructed) {expect(at, `byte ${at} bit ${bit} was accepted`).toBe(2);}
+                // the saved form, JSON with the bytes in base64, is read through the same checks
+                expect(() => new Clustering({ ...made.toJSON(), bytes: Buffer.from(damaged).toString('base64') }), `byte ${at} bit ${bit}`)
+                    .toThrow(expect.objectContaining({ code: expect.stringMatching(/^(invalid-clustering|unsupported-version)$/) }));
                 await expect(getPalette(damaged, 256), `byte ${at} bit ${bit}`).rejects.toHaveProperty('code', expect.stringMatching(/^(invalid-clustering|unsupported-version)$/));
             }
         }
@@ -119,7 +124,7 @@ describe('clusterings without a checksum (3.0.0-beta.1)', () => {
     unchecked.fill(0, 17, 21);
 
     it('still load', async () => {
-        expect(await getPalette(unchecked, 16)).toEqual(await getPalette(clustering, 16));
+        expect((await getPalette(unchecked, 16)).toJSON()).toEqual((await getPalette(clustering, 16)).toJSON());
     });
 
     // The bug found in exploratory testing: a flipped bit in the root colour cut to 257 colours at k = 256, which broke

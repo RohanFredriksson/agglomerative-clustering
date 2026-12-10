@@ -7,13 +7,15 @@ import { createWorker } from '../dist/worker.mjs';
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
 const wasmPath = resolve(dist, 'clustering.wasm');
 const bytes = readFileSync(wasmPath);
-const image = new Uint8Array(4 * 64);
-for (let p = 0; p < 64; p++) {image.set([p * 4, 255 - p * 4, (p * 37) & 255, 255], p * 4);}
+const pixels = new Uint8Array(4 * 64);
+const image = { data: pixels, format: 'rgba', width: 8, height: 8 };
+for (let p = 0; p < 64; p++) {pixels.set([p * 4, 255 - p * 4, (p * 37) & 255, 255], p * 4);}
 
 // Each import with a different query string is a fresh copy of the module, with its own "loaded" state.
 let copies = 0;
 const fresh = () => import(/* @vite-ignore */ `${pathToFileURL(resolve(dist, 'index.mjs')).href}?copy=${copies++}`);
-const expected = await (await fresh()).buildPalette(image, 6);
+// Palettes compare by their saved form (a Palette's iterator throws, which deep equality would call).
+const expected = (await (await fresh()).buildPalette(image, 6)).toJSON();
 
 const asArrayBuffer = () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 
@@ -33,14 +35,14 @@ describe('init({ wasm })', () => {
     ])('loads from %s', async (_, make) => {
         const ac = await fresh();
         await ac.init({ wasm: make() });
-        expect(await ac.buildPalette(image, 6)).toEqual(expected);
+        expect((await ac.buildPalette(image, 6)).toJSON()).toEqual(expected);
     });
 
     it('reports a wrong location, and a failed init can be retried', async () => {
         const ac = await fresh();
         await expect(ac.init({ wasm: resolve(dist, 'missing.wasm') })).rejects.toMatchObject({ code: 'wasm-load-failed' });
         await ac.init({ wasm: wasmPath });
-        expect(await ac.buildPalette(image, 6)).toEqual(expected);
+        expect((await ac.buildPalette(image, 6)).toJSON()).toEqual(expected);
     });
 
     it('rejects garbage bytes', async () => {
@@ -51,7 +53,7 @@ describe('init({ wasm })', () => {
         expect(error.message).not.toContain('SIMD');             // and doesn't blame SIMD, which this engine has
         expect(error.message).toContain('init({ wasm })');
         expect(error.cause).toBeInstanceOf(Error);               // the engine's own error is kept
-        expect(await ac.buildPalette(image, 6)).toEqual(expected);
+        expect((await ac.buildPalette(image, 6)).toJSON()).toEqual(expected);
     });
 
     it('says when the bytes are gzipped, and how to decompress them, in both entries', async () => {
@@ -66,7 +68,7 @@ describe('init({ wasm })', () => {
             // Decompressed as the message says, the same bytes load.
             const unzipped = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
             await ac.init({ wasm: unzipped });
-            expect(await ac.buildPalette(image, 6)).toEqual(expected);
+            expect((await ac.buildPalette(image, 6)).toJSON()).toEqual(expected);
         }
         const worker = createWorker({ wasm: new Uint8Array(gz) });
         try {
@@ -86,10 +88,13 @@ describe('init({ wasm })', () => {
             writeFileSync(page, '<!doctype html><title>404 Not Found</title>');
             for (const worker of [false, true]) {
                 const target = worker ? createWorker() : await fresh();
-                // A worker's init only records the location: the next call is the one that fails.
-                if (worker) {await target.init({ wasm: page });}
-                const error = await (worker ? target.buildPalette(new Uint8Array(16), 2) : target.init({ wasm: page })).catch((e) => e);
-                if (worker) {await target.terminate();}
+                // From 5.0 a worker's init settles when its module is ready, so it fails as the main entry's does.
+                const error = await target.init({ wasm: page }).catch((e) => e);
+                if (worker) {
+                    // and so does the call after it
+                    expect((await target.buildPalette({ data: new Uint8Array(16), format: 'rgba', width: 2, height: 2 }, 2).catch((e) => e)).message).toBe(error.message);
+                    await target.terminate();
+                }
                 expect(error.code).toBe('wasm-load-failed');
                 expect(error.message).toContain('is not WebAssembly');
                 expect(error.message).toContain('error page');
@@ -110,7 +115,7 @@ describe('init({ wasm })', () => {
         const error = await ac.init({ wasm: make() }).catch((e) => e);
         expect(error).toMatchObject({ code: 'wasm-load-failed' });
         await ac.init({ wasm: bytes });
-        expect(await ac.buildPalette(image, 6)).toEqual(expected);
+        expect((await ac.buildPalette(image, 6)).toJSON()).toEqual(expected);
     });
 
     // Next.js Edge's `import wasm from '….wasm?module'` gives a module made by another realm's WebAssembly.Module.
@@ -120,14 +125,14 @@ describe('init({ wasm })', () => {
         expect(foreign instanceof WebAssembly.Module).toBe(false);
         const ac = await fresh();
         await ac.init({ wasm: foreign });
-        expect(await ac.buildPalette(image, 6)).toEqual(expected);
+        expect((await ac.buildPalette(image, 6)).toJSON()).toEqual(expected);
     });
 
     it('shares one load between concurrent calls, and the first load wins', async () => {
         const ac = await fresh();
         const results = await Promise.all([ac.buildPalette(image, 6), ac.buildPalette(image, 6), ac.init(), ac.init({ wasm: wasmPath })]);
-        expect(results[0]).toEqual(expected);
-        expect(results[1]).toEqual(expected);
+        expect(results[0].toJSON()).toEqual(expected);
+        expect(results[1].toJSON()).toEqual(expected);
         // Already loaded: a later wasm option is accepted and ignored, even one that would not load.
         await ac.init({ wasm: resolve(dist, 'missing.wasm') });
     });
@@ -155,9 +160,8 @@ describe('createWorker({ wasm })', () => {
     ])('starts the worker with %s', async (_, make) => {
         const worker = createWorker({ wasm: make() });
         try {
-            expect(await worker.buildPalette(image, 6)).toEqual(expected);
-            const handle = await worker.cluster(image);
-            expect(await handle.getPalette(6)).toEqual(expected);
+            expect((await worker.buildPalette(image, 6)).toJSON()).toEqual(expected);
+            expect((await worker.buildClustering(image)).getPalette(6).toJSON()).toEqual(expected);
         } finally {
             await worker.terminate();
         }
@@ -177,7 +181,7 @@ describe('createWorker({ wasm })', () => {
         const worker = createWorker();
         try {
             await worker.init({ wasm: asArrayBuffer() });
-            expect(await worker.buildPalette(image, 6)).toEqual(expected);
+            expect((await worker.buildPalette(image, 6)).toJSON()).toEqual(expected);
             await expect(worker.init({ wasm: 5 })).rejects.toMatchObject({ code: 'invalid-argument' });
         } finally {
             await worker.terminate();
