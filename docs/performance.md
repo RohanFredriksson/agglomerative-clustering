@@ -52,7 +52,7 @@ An image's pixel data must stay under about 1.9 GB (about 480 megapixels of RGBA
 **For the palette of a huge image, scale it down** with an averaging filter (each pixel the mean of a block). On 101-megapixel mosaics, a palette from a copy averaged down to 4 megapixels or more mapped the full image with an error within 3% of the full image's own palette at 16 to 256 colours (−0.9% to +3.2%; up to 7.5% at 4 colours), and clustered in 2 to 7 s. Below 1 megapixel the gap reached 14% at 256 colours.
 
 <!-- bench/spikes/very-large/strips.mjs → results/strips.txt, results/strips-mse.txt -->
-**To map the full image, map it in strips** of whole rows with `quantizeWithPalette` (or `quantizeToIndicesWithPalette`), each strip an image object with its own `height`:
+**To map the full image, map it in strips** of whole rows with `quantize(image, palette)` (or `quantizeToIndices(image, palette)`), each strip an image object with its own `height`:
 - Undithered, the result is identical to one call's.
 - Ordered dithering is identical when every strip but the last is a multiple of 8 rows high (its pattern repeats every 8 rows). Other heights can move the pattern at each strip edge: with 501-row strips, 37% of pixels differed (with 500-row strips none did, as rows 4 apart pick the same step at 16 steps or fewer, but don't rely on that).
 - Error diffusion (`'floyd-steinberg'`, `'atkinson'`) can't carry its error from one strip into the next, so the first rows of each strip are barely dithered, a faint band at each strip edge, and the pattern below differs (about a quarter of the pixels with Floyd–Steinberg, 6 to 12% with Atkinson). The overall error is the same as one call's.

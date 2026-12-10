@@ -1,0 +1,9 @@
+node v22.23.5, 2026-12-10, 4000x2667 images, 4096 colours each
+ 4 images, one-shot:    435 ms, 4 done, 0 failed
+ 4 images, sliced  :    269 ms, 4 done, 0 failed
+16 images, one-shot:    829 ms, 16 done, 0 failed
+16 images, sliced  :   1028 ms, 16 done, 0 failed
+32 images, one-shot:   2820 ms, 32 done, 0 failed
+32 images, sliced  :   2047 ms, 32 done, 0 failed
+48 images, one-shot:   4351 ms, 48 done, 0 failed
+48 images, sliced  :   3961 ms, 46 done, 2 failed (out-of-memory)

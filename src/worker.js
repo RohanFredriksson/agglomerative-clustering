@@ -4,7 +4,7 @@
 // handle, so re-cutting and re-mapping it copies nothing across. The functions exported directly use one shared
 // worker, started on first use.
 
-import {version, fail, isCodedError, detachedError, isOptionsObject, isUint8Array, isUint8ClampedArray, snapshot, mark, revive, latestVersion, imageHint, isDetached, imageDataLike, isImageData, checkImageDataPixels, maxBytes, tooLarge, bareImageError, readHeader, checkImageBody, imageCopy, checkK, checkPalette, checkNotEmpty, checkChoice, checkPixelArray, parseOptions, clusterOptions as clusterKeys, quantizeOptions as quantizeKeys, mapOptions as mapKeys, mapIndexOptions as mapIndexKeys} from './shared.js';
+import {version, fail, isCodedError, detachedError, isOptionsObject, isUint8Array, isUint8ClampedArray, snapshot, mark, revive, latestVersion, imageHint, isDetached, imageDataLike, isImageData, checkImageDataPixels, maxBytes, tooLarge, bareImageError, readHeader, checkImageBody, imageCopy, checkK, isPaletteArgument, checkPalette, checkNotEmpty, checkChoice, checkPixelArray, parseOptions, clusterOptions as clusterKeys, quantizeOptions as quantizeKeys, mapOptions as mapKeys, mapIndexOptions as mapIndexKeys} from './shared.js';
 
 // The same version, types and data-format version as the main entry (one implementation, in shared.js).
 export {version, Palette, Clustering, errorCodes, isCodedError, ditherMethods, ditherSteps, colorSpaces, imageFormats, alphaModes} from './shared.js';
@@ -585,10 +585,17 @@ const makeWorker = (options, allowScript) => {
     };
 
     const instance = {};
+    // The image functions by name, for quantize to reach quantizeWithPalette. Not through `instance`: a closure here that
+    // named it would keep it alive from `abandon` (closures in one scope share their variables), so a dropped worker would
+    // never be collected.
+    const imageCalls = {};
 
     for (const name of imageFunctions) {
         const mapped = mappedImageFunctions.includes(name);
-        instance[name] = (image, ...rest) => {
+        const withPalette = name === 'quantize' || name === 'quantizeToIndices' ? `${name}WithPalette` : null;
+        instance[name] = imageCalls[name] = (image, ...rest) => {
+            // quantize and quantizeToIndices take a palette where k goes: that is the …WithPalette call (as in the main entry).
+            if (withPalette && isPaletteArgument(rest[0])) {return imageCalls[withPalette](image, ...rest);}
             const origin = new Error();
             return (async () => {
                 // A bare RGB or grey array is refused first, as in the main entry (before the options are read, an abort is
@@ -601,7 +608,7 @@ const makeWorker = (options, allowScript) => {
                 // then the argument before the options (k, or a palette), and the options, as the main entry orders them
                 const shape = imageShape(checked);
                 const byPalette = name.endsWith('WithPalette');
-                if (position === 1) {if (byPalette) {checkPalette(rest[0]);} else {checkK(rest[0]);}}
+                if (position === 1) {if (byPalette) {checkPalette(rest[0]);} else {checkK(rest[0], withPalette !== null);}}
                 const {options, signal, onProgress, parsed} = takeControls(rest[position], keysOf[name], shape);
                 if (byPalette) {checkNotEmpty(rest[0], shape, name === 'quantizeToIndicesWithPalette' && parsed.transparent > 0 ? parsed.transparent : 1);}
                 let args = rest.slice();

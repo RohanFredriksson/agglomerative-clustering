@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agglomerative-clustering 5.0: Shape B and Shape C side by side</title>
+<style>
+  :root {
+    --bg: #fbfaf8; --fg: #1d1d1f; --muted: #6b6b70; --line: #e6e3de; --card: #ffffff;
+    --b: #4b47c9; --b-soft: #ecebfb; --c: #0f7b72; --c-soft: #e0f3f0;
+    --good: #1f7a4d; --good-soft: #e3f4ea; --warn: #9a5b00; --warn-soft: #fdf0d9;
+    --code-bg: #1e1e2a; --code-fg: #e7e7ef; --tk: #c3a6ff; --ts: #a5e3a1; --tc: #7f849c; --tn: #ffcb8b; --tf: #8cc8ff; --tt: #f5a3c7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141418; --fg: #ececf1; --muted: #9a9aa5; --line: #2c2c34; --card: #1c1c22;
+      --b: #a9a6ff; --b-soft: #26254a; --c: #6fd3c6; --c-soft: #123330;
+      --good: #7fd6a4; --good-soft: #17301f; --warn: #f0c070; --warn-soft: #33270f; --code-bg: #0f0f15;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 56px 28px 96px; }
+  h1 { font-size: 38px; line-height: 1.15; letter-spacing: -0.02em; margin: 8px 0 12px; }
+  h2 { font-size: 26px; letter-spacing: -0.01em; margin: 64px 0 8px; }
+  h3 { font-size: 17px; margin: 0 0 8px; }
+  p { margin: 0 0 14px; }
+  .eyebrow { text-transform: uppercase; letter-spacing: 0.12em; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .lede { font-size: 19px; color: var(--muted); max-width: 860px; }
+  .section-lede { color: var(--muted); max-width: 880px; margin-bottom: 22px; }
+  code { font: 0.9em/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  p code, li code, td code.inline { background: color-mix(in srgb, var(--line) 60%, transparent); padding: 1px 5px; border-radius: 4px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 14px 16px; overflow-x: auto; margin: 0; font-size: 13px; line-height: 1.55; }
+  pre code { font-size: 12.8px; }
+  .tk { color: var(--tk); } .ts { color: var(--ts); } .tc { color: var(--tc); font-style: italic; } .tn { color: var(--tn); } .tf { color: var(--tf); } .tt { color: var(--tt); }
+
+  .badge { display: inline-block; font-weight: 700; font-size: 13px; padding: 2px 10px; border-radius: 99px; color: #fff; }
+  .badge.b { background: var(--b); } .badge.c { background: var(--c); }
+  .heads { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 28px; }
+  .head { border-radius: 14px; padding: 18px 20px; }
+  .head.b { background: var(--b-soft); border: 1px solid color-mix(in srgb, var(--b) 30%, transparent); }
+  .head.c { background: var(--c-soft); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); }
+  .head h3 { font-size: 20px; margin: 8px 0 6px; }
+  .head p { margin: 0; font-size: 15px; }
+  .same-box { margin-top: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  .same-box h3 { margin-bottom: 4px; }
+  .same-box p { color: var(--muted); font-size: 15px; }
+
+  .grid2 { display: grid; grid-template-columns: 170px 1fr 1fr; gap: 12px 16px; align-items: start; }
+  .grid2 > * { min-width: 0; }
+  .grid2 .label { font-weight: 600; font-size: 14.5px; padding-top: 10px; }
+  .grid2 .label small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; line-height: 1.4; margin-top: 4px; }
+  .colhead { font-size: 13px; font-weight: 700; padding-bottom: 4px; border-bottom: 3px solid; }
+  .colhead.b { color: var(--b); border-color: var(--b); } .colhead.c { color: var(--c); border-color: var(--c); }
+  .cell-note { font-size: 13px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+  .rowsep { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: 6px 0; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; background: color-mix(in srgb, var(--line) 35%, var(--card)); }
+  tr:last-child td { border-bottom: none; }
+  th.b { color: var(--b); } th.c { color: var(--c); }
+  .scroll { overflow-x: auto; }
+  table.cases { table-layout: fixed; }
+  table.cases th:first-child { width: 24%; }
+  td .verdict { margin-top: 10px; font-weight: 400; }
+  td.task { font-weight: 600; }
+  td.task small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; margin-top: 4px; }
+  td.task small code { font-size: 11.5px; }
+  td pre { padding: 10px 12px; }
+  td pre code { font-size: 12.3px; }
+  .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; }
+  .pill.same { background: var(--line); color: var(--muted); }
+  .pill.b { background: var(--b-soft); color: var(--b); }
+  .pill.c { background: var(--c-soft); color: var(--c); }
+  .why { display: block; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .tally { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 18px 0 0; }
+  .tally div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .tally .big { font-size: 28px; font-weight: 700; line-height: 1.1; }
+  .tally .small { font-size: 13.5px; color: var(--muted); margin-top: 4px; }
+  .tally .bb .big { color: var(--b); } .tally .cc .big { color: var(--c); }
+
+  td.yes { color: var(--good); font-weight: 600; } td.no { color: var(--warn); font-weight: 600; }
+  td .sub { display: block; font-weight: 400; color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .open { list-style: none; padding: 0; margin: 0; counter-reset: o; }
+  .open > li { counter-increment: o; position: relative; padding: 14px 16px 14px 52px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
+  .open > li::before { content: counter(o); position: absolute; left: 16px; top: 14px; width: 24px; height: 24px; border-radius: 50%; background: var(--warn-soft); color: var(--warn); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+  .open > li strong { display: block; margin-bottom: 2px; }
+  .read { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .read > div { border-radius: 14px; padding: 18px 20px; }
+  .read .rb { background: var(--b-soft); } .read .rc { background: var(--c-soft); }
+  .open ul { margin: 6px 0 0; padding-left: 20px; }
+  .read ul { margin: 8px 0 0; padding-left: 20px; } .read li { margin-bottom: 6px; }
+  .foot { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
+  .note { font-size: 13.5px; color: var(--muted); }
+  @media (max-width: 900px) {
+    .heads, .read, .tally { grid-template-columns: 1fr; }
+    .grid2 { grid-template-columns: 1fr; }
+    .grid2 .colhead { display: none; }
+    h1 { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<div class="eyebrow">5.0 API · comparison for a decision · follows the pitch of 2026-12-10 and its review</div>
+<h1>Shape B or Shape C, side by side</h1>
+<p class="lede">The two shapes share everything that does work, which is cluster, map and search. They differ in one place: what a clustering and a palette <em>are</em>, and how you read a cut. This page shows both surfaces in full and sixteen use cases written both ways, so you can see the difference directly. Both already include the fixes the reviewers asked for.</p>
+
+<div class="heads">
+  <div class="head b">
+    <span class="badge b">B</span>
+    <h3>Values are classes</h3>
+    <p><code>Clustering</code> and <code>Palette</code> become small classes with their own fields. You read a cut with a method: <code>clustering.getPalette(k)</code>. A palette's bytes are <code>palette.bytes</code>.</p>
+  </div>
+  <div class="head c">
+    <span class="badge c">C</span>
+    <h3>Values stay bytes</h3>
+    <p><code>Clustering</code> and <code>Palette</code> stay tagged <code>Uint8Array</code>s, exactly as in 4.x, with no methods. You read a cut with a function: <code>cutPalette(clustering, k)</code>. A palette <em>is</em> its bytes.</p>
+  </div>
+</div>
+
+<div class="same-box">
+  <h3>Identical in both</h3>
+  <div class="note" style="font-size:15px">These are the same in B and C, so they aren't part of the choice:
+    <ul>
+      <li>the seven engine calls, with the same arguments on the main entry and on a worker;</li>
+      <li>no handles and no <code>release()</code>;</li>
+      <li>cuts that are synchronous, in JavaScript, and need no WebAssembly on any thread;</li>
+      <li>every option, result shape, error code and list of names, unchanged from 4.x;</li>
+      <li>the rule for the transparent entry.</li>
+    </ul>
+    The open questions at the bottom also apply to both.</div>
+</div>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>The whole surface</h2>
+<p class="section-lede">Everything a user can call or read, apart from option fields and result fields, which are unchanged from 4.x. Rows marked "identical" are the same text in both columns, shown once.</p>
+
+<div class="grid2">
+  <div></div><div class="colhead b">B · values are classes</div><div class="colhead c">C · values stay bytes</div>
+
+  <div class="label">Clustering<small>the stored tree</small></div>
+<pre><code class="ts">class Clustering {
+  // checks it, or throws invalid-clustering
+  constructor(source: Uint8Array | { bytes: Uint8Array });
+  // what you store
+  readonly bytes: Uint8Array;
+  readonly colorSpace: ColorSpace;
+  readonly maxColors: number;
+  // reads: sync, no WebAssembly
+  getPalette(k: number): Palette;
+  getSwatches(k: number): Swatches;
+  getClusteringInfo(): ClusteringInfo;
+  // throws: "store clustering.bytes"
+  toJSON(): never;
+}</code></pre>
+<pre><code class="ts">// a Uint8Array with a hidden tag, as in 4.x; no methods
+function Clustering(bytes: Uint8Array): Clustering;
+  // checks it, or throws invalid-clustering
+
+// reads: plain functions, sync, no WebAssembly
+cutPalette(clustering: Clustering, k: number): Palette;
+cutSwatches(clustering: Clustering, k: number): Swatches;
+getClusteringInfo(clustering: Clustering): ClusteringInfo;</code></pre>
+
+  <div class="rowsep"></div>
+  <div class="label">Palette<small>flat RGB in split order</small></div>
+<pre><code class="ts">class Palette {
+  constructor(bytes: ArrayLike&lt;number&gt;, colorSpace?: ColorSpace);
+  // takes back toJSON's output, or a structured clone
+  constructor(saved: { bytes: ArrayLike&lt;number&gt;;
+                       colorSpace: ColorSpace });
+  // what an encoder takes
+  readonly bytes: Uint8Array;
+  readonly colorSpace: ColorSpace;
+  // number of colours
+  readonly size: number;
+  toJSON(): { bytes: number[]; colorSpace: ColorSpace };
+}</code></pre>
+<pre><code class="ts">// a Uint8Array with a hidden colorSpace, as in 4.x
+function Palette(bytes: ArrayLike&lt;number&gt;,
+                 colorSpace?: ColorSpace): Palette;
+// the tag: lost by slice, clone and storage
+palette.colorSpace
+// number of colours
+palette.length / 3</code></pre>
+
+  <div class="rowsep"></div>
+  <div class="label">Engine calls<small>identical: the main entry's functions</small></div>
+  <div style="grid-column: span 2; min-width: 0">
+<pre><code class="ts">init(options?: InitOptions): Promise&lt;void&gt;;
+buildClustering(image: ImageLike, options?: ClusteringOptions): Promise&lt;Clustering&gt;;
+buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise&lt;Palette&gt;;
+buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise&lt;Swatches&gt;;
+quantize&lt;I extends ImageLike&gt;(image: I, colors: number | PaletteLike, options?: QuantizeOptions): Promise&lt;ImageResult&lt;I&gt;&gt;;
+quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: QuantizeIndexOptions): Promise&lt;IndexedImage&gt;;
+chooseFrom(clustering: Clustering, palette: PaletteLike, k: number, options?: ChooseOptions): Promise&lt;PaletteChoice&gt;;</code></pre>
+    <div class="cell-note">There are no overloads: one options type, and an <code>invalid-argument</code> error on <code>options.precision</code> or <code>options.alpha</code> when <code>colors</code> is a palette, as <code>api-steward</code> asked. A number counts the transparent entry, as in 4.x. A palette is used as given, and the transparent entry is added after it.</div>
+  </div>
+
+  <div class="rowsep"></div>
+  <div class="label">Worker entry<small>identical</small></div>
+  <div style="grid-column: span 2; min-width: 0">
+<pre><code class="ts">// the seven calls above, as methods
+createWorker(options?: WorkerOptions): Engine &amp; { terminate(): Promise&lt;void&gt; };
+// stops the shared worker
+terminate(): Promise&lt;void&gt;;
+// the seven calls, run in the shared worker
+init, buildClustering, buildPalette, buildSwatches, quantize, quantizeToIndices, chooseFrom</code></pre>
+    <div class="cell-note">The worker entry also exports the values: in B the two classes, in C the two tagged constructors and the three reading functions. These run on the calling thread, since a cut needs no worker.</div>
+  </div>
+
+  <div class="rowsep"></div>
+  <div class="label">Unchanged from 4.x<small>identical</small></div>
+  <div style="grid-column: span 2; min-width: 0">
+<pre><code class="ts">version, formatVersion, errorCodes, isCodedError, colorSpaces, imageFormats, alphaModes, ditherMethods, ditherSteps
+Swatches { palette, weights, shares }   IndexedImage { palette, colors, transparentIndex, indexBits, indices, width?, height? }
+ClusteringInfo { formatVersion, colorSpace, precision, transparent, maxColors, totalWeight, mse, explained }   PaletteChoice { indices, palette }</code></pre>
+  </div>
+
+  <div class="rowsep"></div>
+  <div class="label">Names to learn<small>beyond the shared ones</small></div>
+  <div><strong>9</strong> <span class="note">· 2 classes and 7 members: <code>bytes</code>, <code>colorSpace</code>, <code>maxColors</code>, <code>size</code>, <code>getPalette</code>, <code>getSwatches</code>, <code>getClusteringInfo</code> (<code>toJSON</code> is called for you)</span></div>
+  <div><strong>6</strong> <span class="note">· 2 constructors, the <code>colorSpace</code> tag, and 3 functions: <code>cutPalette</code>, <code>cutSwatches</code>, <code>getClusteringInfo</code></span></div>
+</div>
+<p class="note" style="margin-top:14px"><strong>Why C says <code>cutPalette</code>, not <code>getPalette</code>.</strong> In 3.x, <code>getPalette(image, k)</code> clustered an image, and 4.0 removed it. Bringing the name back with a clustering as its first argument would turn old code into a confusing <code>invalid-clustering</code> error. "Cut" is the library's own word for this step. The name is still open.</p>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>Sixteen use cases</h2>
+<p class="section-lede">Each task is written in both shapes, with the 4.x form in small type under the task. Under each task is the shape that reads clearer, and why.</p>
+<div class="scroll">
+<table class="cases">
+  <thead><tr><th>Task</th><th class="b">B · classes</th><th class="c">C · bytes</th></tr></thead>
+  <tbody>
+    <tr>
+      <td class="task">1 · A palette from an image<small>4.x: <code>await buildPalette(image, 8)</code></small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">const palette = await buildPalette(image, 8);</code></pre></td>
+      <td class="c-col"><pre><code class="js">const palette = await buildPalette(image, 8);</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">2 · Cluster once, re-cut on a slider<small>4.x: <code>await c.getPalette(k)</code></small><div class="verdict"><span class="pill same">same</span><span class="why">The same length. B shows up in autocomplete on <code>c.</code>, while C has to be found in the import list.</span></div></td>
+      <td class="b-col"><pre><code class="js">const c = await buildClustering(image);
+slider.oninput = () =&gt;
+  render(c.getPalette(+slider.value));</code></pre></td>
+      <td class="c-col"><pre><code class="js">const c = await buildClustering(image);
+slider.oninput = () =&gt;
+  render(cutPalette(c, +slider.value));</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">3 · Swatches with their shares<small>4.x: <code>await c.getSwatches(8)</code></small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">const { palette, shares } = c.getSwatches(8);</code></pre></td>
+      <td class="c-col"><pre><code class="js">const { palette, shares } = cutSwatches(c, 8);</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">4 · How many colours are enough<small>4.x: <code>await c.getClusteringInfo()</code></small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">const { explained } = c.getClusteringInfo();
+const k = explained.findIndex((e) =&gt; e &gt;= 0.95) + 1;</code></pre></td>
+      <td class="c-col"><pre><code class="js">const { explained } = getClusteringInfo(c);
+const k = explained.findIndex((e) =&gt; e &gt;= 0.95) + 1;</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">5 · Quantize to k colours, dithered<small>4.x: the same</small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">await quantize(image, 16, { dither: 'atkinson' });</code></pre></td>
+      <td class="c-col"><pre><code class="js">await quantize(image, 16, { dither: 'atkinson' });</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">6 · Map to a brand palette<small>4.x: <code>quantizeWithPalette(image, brand)</code></small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">const brand = [255, 0, 0, 0, 0, 0, 255, 255, 255];
+await quantize(image, brand);</code></pre></td>
+      <td class="c-col"><pre><code class="js">const brand = [255, 0, 0, 0, 0, 0, 255, 255, 255];
+await quantize(image, brand);</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">7 · Re-map a new frame at k from a kept clustering<small>4.x: <code>await c.quantize(frame, k)</code></small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">await quantize(frame, c.getPalette(k));</code></pre></td>
+      <td class="c-col"><pre><code class="js">await quantize(frame, cutPalette(c, k));</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">8 · A GIF with transparency<small>4.x: the same</small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">await quantizeToIndices(image, 256, { transparent: true });</code></pre></td>
+      <td class="c-col"><pre><code class="js">await quantizeToIndices(image, 256, { transparent: true });</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">9 · A GIF from a stored clustering, with its stored cutoff<small>4.x: <code>await c.quantizeToIndices(image, 256)</code></small><div class="verdict"><span class="pill same">same</span><span class="why">Both are longer than 4.x, and both cut 255 even when the image has no transparent pixels. See open question 3.</span></div></td>
+      <td class="b-col"><pre><code class="js">const { transparent } = c.getClusteringInfo();
+await quantizeToIndices(image, c.getPalette(255),
+  { transparent });</code></pre></td>
+      <td class="c-col"><pre><code class="js">const { transparent } = getClusteringInfo(c);
+await quantizeToIndices(image, cutPalette(c, 255),
+  { transparent });</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">10 · Store and restore a clustering<small>4.x: <code>put(c)</code>, <code>new Clustering(bytes)</code></small><div class="verdict"><span class="pill c">C</span><span class="why">C works unchanged with any storage. B works with IndexedDB because the constructor takes the clone back, but anything text-based needs <code>.bytes</code>, and B makes forgetting it an error.</span></div></td>
+      <td class="b-col"><pre><code class="js">// IndexedDB stores a clone; the constructor takes it back
+await db.put('c', c);
+const back = new Clustering(await db.get('c'));
+// JSON.stringify(c) throws: "store clustering.bytes"</code></pre></td>
+      <td class="c-col"><pre><code class="js">// a clustering is bytes
+await db.put('c', c);
+const back = new Clustering(await db.get('c'));</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">11 · Store and restore an OKLab palette<small>4.x: as C</small><div class="verdict"><span class="pill b">B</span><span class="why">This is the trap that gives silent wrong output in 4.x. B removes it, and C keeps it.</span></div></td>
+      <td class="b-col"><pre><code class="js">localStorage.p = JSON.stringify(palette);
+const back = new Palette(JSON.parse(localStorage.p));
+// back.colorSpace === 'oklab'</code></pre></td>
+      <td class="c-col"><pre><code class="js">localStorage.p = JSON.stringify(
+  { bytes: [...palette], colorSpace: palette.colorSpace });
+const s = JSON.parse(localStorage.p);
+const back = new Palette(s.bytes, s.colorSpace);
+// forget colorSpace: maps in RGB, no error</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">12 · Send a palette to your own worker<small>4.x: as C</small><div class="verdict"><span class="pill b">B</span><span class="why">The same trap through <code>postMessage</code>: in C a posted palette arrives as plain bytes with no colour space. In B the clone carries its fields, and the constructor takes it back.</span></div></td>
+      <td class="b-col"><pre><code class="js">port.postMessage(palette);
+// in the worker:
+const palette = new Palette(event.data); // keeps OKLab</code></pre></td>
+      <td class="c-col"><pre><code class="js">port.postMessage(
+  { bytes: palette, colorSpace: palette.colorSpace });
+// in the worker:
+const { bytes, colorSpace } = event.data;
+const palette = new Palette(bytes, colorSpace);</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">13 · Hand a palette to an encoder<small>4.x: as C</small><div class="verdict"><span class="pill c">C</span><span class="why">In B, passing <code>palette</code> by mistake is a type error in TypeScript, but in plain JavaScript the encoder reads <code>undefined</code>.</span></div></td>
+      <td class="b-col"><pre><code class="js">const { indices, palette } = await quantizeToIndices(image, 256);
+encodePng(indices, width, height, palette.bytes);</code></pre></td>
+      <td class="c-col"><pre><code class="js">const { indices, palette } = await quantizeToIndices(image, 256);
+encodePng(indices, width, height, palette);</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">14 · Test that a palette is right<small>4.x: as C</small><div class="verdict"><span class="pill c">C</span><span class="why">This was the reason for the settled decision. Users' existing tests keep passing in C and need <code>.bytes</code> in B.</span></div></td>
+      <td class="b-col"><pre><code class="js">expect(palette.bytes).toEqual(new Uint8Array([…]));</code></pre></td>
+      <td class="c-col"><pre><code class="js">expect(palette).toEqual(new Uint8Array([…]));</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">15 · A slider in a worker<small>4.x: <code>h = await worker.cluster(image)</code>, <code>await h.quantize(k)</code>, <code>h.release()</code></small><div class="verdict"><span class="pill same">same</span><span class="why">Both send the image again with each call. The measured cost is below.</span></div></td>
+      <td class="b-col"><pre><code class="js">const c = await worker.buildClustering(image);
+slider.oninput = async () =&gt; {
+  // no round trip
+  const p = c.getPalette(+slider.value);
+  show(await worker.quantize(image, p));
+};</code></pre></td>
+      <td class="c-col"><pre><code class="js">const c = await worker.buildClustering(image);
+slider.oninput = async () =&gt; {
+  // no round trip
+  const p = cutPalette(c, +slider.value);
+  show(await worker.quantize(image, p));
+};</code></pre></td>
+    </tr>
+    <tr>
+      <td class="task">16 · Pick 4 inks from a fixed set<small>4.x: <code>await c.chooseFrom(inks, 4)</code></small><div class="verdict"><span class="pill same">same</span></div></td>
+      <td class="b-col"><pre><code class="js">const { palette } = await chooseFrom(c, inks, 4);</code></pre></td>
+      <td class="c-col"><pre><code class="js">const { palette } = await chooseFrom(c, inks, 4);</code></pre></td>
+    </tr>
+  </tbody>
+</table>
+</div>
+<div class="tally">
+  <div><div class="big">11</div><div class="small">use cases read the same in both</div></div>
+  <div class="bb"><div class="big">2</div><div class="small">clearer in B: the colour space survives storage and <code>postMessage</code></div></div>
+  <div class="cc"><div class="big">3</div><div class="small">clearer in C: a value is its bytes, for storage, encoders and tests</div></div>
+</div>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>Beyond the code</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th>Property</th><th class="b">B · classes</th><th class="c">C · bytes</th></tr></thead>
+  <tbody>
+    <tr><td>A palette is a <code class="inline">Uint8Array</code> (encoders, <code class="inline">toEqual</code>, <code class="inline">palette[i]</code>)</td><td class="no">No<span class="sub">use <code class="inline">palette.bytes</code></span></td><td class="yes">Yes<span class="sub">as in 4.x</span></td></tr>
+    <tr><td>A palette keeps its colour space through JSON and <code class="inline">postMessage</code></td><td class="yes">Yes<span class="sub"><code class="inline">toJSON</code>, and the constructor takes a clone back</span></td><td class="no">No<span class="sub">the 4.x trap stays: silent RGB matching</span></td></tr>
+    <tr><td>Storing a clustering</td><td class="yes">IndexedDB unchanged; JSON gives a clear error<span class="sub">text storage needs <code class="inline">.bytes</code></span></td><td class="yes">Unchanged from 4.x</td></tr>
+    <tr><td>How you find the reads</td><td class="yes">Autocomplete on a clustering</td><td class="no">The import list and docs</td></tr>
+    <tr><td>Unused reads dropped by bundlers</td><td>No (methods)<span class="sub">they are small: the cut is about 60 lines</span></td><td>Yes</td></tr>
+    <tr><td>Migrating 4.x code</td><td>Every palette that reaches bytes gains <code class="inline">.bytes</code>; methods become synchronous</td><td>Methods become functions; palettes and clusterings are untouched</td></tr>
+    <tr><td>Settled decisions reopened</td><td>Tagged <code class="inline">Uint8Array</code>s, made by plain functions<span class="sub">and "methods only where losing them costs nothing"</span></td><td>"From 4.0, cut-or-search calls are methods, with no function forms"<span class="sub"><code class="inline">cutPalette</code> is a function form</span></td></tr>
+    <tr><td>Reopened in both</td><td colspan="2">"Off the calling thread, the handle is the answer" (handles go); "<code class="inline">…WithPalette</code> stays" (if <code class="inline">quantize</code> merges, open question 1); <code class="inline">chooseFrom</code> moving from a method to a function</td></tr>
+  </tbody>
+</table>
+</div>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>The worker re-send, measured again</h2>
+<p class="section-lede">This applies to both shapes, which both drop the handle that kept an image in the worker. The reviewers found that the first spike started its timer after copying the image, so "transferred costs nothing" was wrong. This run puts the copy inside the timer and measures peak memory. It also adds 48 MP.</p>
+<div class="scroll"><table>
+  <thead><tr><th>Image</th><th>Dither</th><th>Kept (4.x handle)</th><th>Sent, copied</th><th>Sent, copied by you and transferred</th></tr></thead>
+  <tbody>
+    <tr><td>768×512 (0.4 MP)</td><td>off</td><td>7.7 ms</td><td>8.4 ms <span class="sub">+9%</span></td><td>8.2 ms <span class="sub">+6%</span></td></tr>
+    <tr><td></td><td>Floyd–Steinberg</td><td>25.5 ms</td><td>26.6 ms <span class="sub">+5%</span></td><td>26.3 ms <span class="sub">+3%</span></td></tr>
+    <tr><td>4000×3000 (12 MP)</td><td>off</td><td>231 ms</td><td>292 ms <span class="sub">+26%</span></td><td>261 ms <span class="sub">+13%</span></td></tr>
+    <tr><td></td><td>Floyd–Steinberg</td><td>781 ms</td><td>830 ms <span class="sub">+6%</span></td><td>796 ms <span class="sub">+2%</span></td></tr>
+    <tr><td>8000×6000 (48 MP)</td><td>off</td><td>1,178 ms · +186 MB</td><td>1,410 ms <span class="sub">+20% · +370 MB</span></td><td>1,279 ms <span class="sub">+9% · +372 MB</span></td></tr>
+    <tr><td></td><td>Floyd–Steinberg</td><td>3,524 ms · +190 MB</td><td>3,755 ms <span class="sub">+7% · +372 MB</span></td><td>3,573 ms <span class="sub">+1% · +367 MB</span></td></tr>
+  </tbody>
+</table></div>
+<p class="note" style="margin-top:12px">These are median times per call, mapping to 16 colours, with each case in its own Node process.
+<ul class="note">
+  <li><strong>Time:</strong> re-sending costs 3 to 9% on a photo, and up to 26% (copied) or 13% (transferred) on large images without dithering. Dithering hides most of it.</li>
+  <li><strong>Memory:</strong> peak memory roughly doubles at 48 MP, from +186 MB to about +370 MB, because each call holds a second copy of the image. Below that, the memory readings were within the noise of garbage collection, so they aren't shown.</li>
+  <li><strong>The old spike was wrong:</strong> transferring is not free. It costs the copy the caller has to make.</li>
+</ul>
+So dropping the handle costs a slider on a 12 MP image about a quarter more time per tick, and double the memory at 48 MP. If that matters, the handle can come back in both shapes as an optional worker feature, without changing B or C.</p>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>Open questions for both shapes</h2>
+<ol class="open">
+  <li><strong>Merge <code>quantize</code> and <code>quantizeWithPalette</code>?</strong> Both pages assume they merge into <code>quantize(image, number | palette)</code>, which <code>api-steward</code> leans towards. <code>roadmap-steward</code> notes that the 4.0 plan kept <code>…WithPalette</code> as the one way to map with a palette. Keeping both names changes nothing else on this page.</li>
+  <li><strong>Keep <code>buildSwatches</code>?</strong> In both shapes it equals <code>buildClustering</code> followed by a cut. The reviewers lean towards dropping it.</li>
+  <li><strong>The cutoff of a stored clustering.</strong> 4.x's <code>c.quantizeToIndices(image, 256)</code> counts the transparent entry only when the image has transparent pixels, and it reuses the stored cutoff. Both shapes need the longer form in use case 9. One fix that adds no hidden state to palettes: <code>quantizeToIndices</code> accepts a clustering as <code>colors</code>, with <code>k</code> in the options.</li>
+  <li><strong>The deprecation bridge.</strong> stability.md says anything removed in a major version is first marked <code>@deprecated</code> in the types for the rest of the previous one. You've ruled out changing the API in 4.x. Marking names <code>@deprecated</code> changes only the types' documentation, not what any call does. Whether that counts as an API change is for you to decide, or stability.md needs an exception.</li>
+  <li><strong>The JavaScript cut's checks,</strong> before either shape can rely on it:
+    <ul>
+      <li>the large-k test with clusters that share a colour (kodim14 above 50,271);</li>
+      <li>the bit-flip integrity test;</li>
+      <li>reading v2 clusterings;</li>
+      <li>a differential test against the C++ cut, which stays for <code>buildPalette</code> and <code>quantize</code> at k.</li>
+    </ul></li>
+</ol>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>How to read the choice</h2>
+<div class="read">
+  <div class="rb"><span class="badge b">B</span><h3 style="margin-top:8px">Choose B if…</h3>
+    <ul>
+      <li>a palette that silently loses its colour space (use cases 11 and 12) is the problem you most want gone;</li>
+      <li>you want the library to feel like an object model, with reads found by autocomplete;</li>
+      <li>you accept <code>.bytes</code> at every encoder and in every test, and reopening the tagged-bytes decision.</li>
+    </ul>
+  </div>
+  <div class="rc"><span class="badge c">C</span><h3 style="margin-top:8px">Choose C if…</h3>
+    <ul>
+      <li>"a value is its bytes" matters more: storage, encoders and tests are unchanged from 4.x;</li>
+      <li>you want the smallest migration: methods become functions, and nothing else about the values changes;</li>
+      <li>you accept that the colour-space trap stays, documented as today, or fixed some other way later.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="foot">
+  Sources:
+  <ul>
+    <li><code>docs/superpowers/specs/2026-12-10-5-0-api-shapes.html</code> (the pitch);</li>
+    <li><code>docs/superpowers/specs/2026-12-08-5-0-api-inventory.md</code>;</li>
+    <li><code>bench/spikes/api-5/resend.mjs</code> → <code>results-resend.txt</code> (re-run for this page);</li>
+    <li><code>bench/spikes/api-5/js-cut.mjs</code> → <code>results-js-cut.txt</code>.</li>
+  </ul>
+  The review of the pitch (<code>roadmap-steward</code>, <code>api-steward</code>, <code>scope-steward</code> and <code>user-advocate</code>) shaped both columns. Neither shape has been reviewed in this form.
+</div>
+
+</main>
+<script>
+const kw = /^(const|let|await|async|new|import|from|export|class|static|readonly|function|return|interface|extends|using|of|if|else|never)$/;
+for (const el of document.querySelectorAll('pre code')) {
+  const src = el.textContent;
+  const re = /(\/\/[^\n]*)|('[^'\n]*')|(\b\d[\d,.]*\b)|([A-Za-z_$][\w$]*)(?=\s*[(<])|([A-Za-z_$][\w$]*)/g;
+  let out = '', last = 0, m;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  while ((m = re.exec(src))) {
+    out += esc(src.slice(last, m.index));
+    const t = esc(m[0]);
+    if (m[1]) out += `<span class="tc">${t}</span>`;
+    else if (m[2]) out += `<span class="ts">${t}</span>`;
+    else if (m[3]) out += `<span class="tn">${t}</span>`;
+    else if (kw.test(m[0])) out += `<span class="tk">${t}</span>`;
+    else if (m[4]) out += `<span class="tf">${t}</span>`;
+    else if (/^[A-Z]/.test(m[0])) out += `<span class="tt">${t}</span>`;
+    else out += t;
+    last = re.lastIndex;
+  }
+  el.innerHTML = out + esc(src.slice(last));
+}
+</script>
+</body>
+</html>

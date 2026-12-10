@@ -7,7 +7,7 @@ import * as library from '../dist/index.mjs';
 import * as gifenc from 'gifenc';
 import { GifReader } from 'omggif';
 import { encode as encodePng, decode as decodePng } from 'fast-png';
-import { Palette, quantize, buildSwatches, buildClustering, quantizeToIndices, quantizeToIndicesWithPalette, quantizeWithPalette, buildPalette } from '../dist/index.mjs';
+import { Palette, quantize, buildSwatches, buildClustering, quantizeToIndices, buildPalette } from '../dist/index.mjs';
 import { timeLimit } from './timeout.js';
 import { createWorker } from '../dist/worker.mjs';
 
@@ -185,7 +185,7 @@ export { rankPalette };
     it('heaviest first for an indexed image: by cluster weight, by mapping to the ranked palette', async () => {
         for (const [source, k, options] of [[split, 3, {}], [image, 11, { transparent: true }], [image, 11, { transparent: true, dither: true }]]) {
             const clustering = await buildClustering(source, { transparent: true });
-            const result = await quantizeToIndicesWithPalette(source, rankPalette(await clustering.getSwatches(k)), options);
+            const result = await quantizeToIndices(source, rankPalette(await clustering.getSwatches(k)), options);
             const plain = await clustering.quantizeToIndices(source, options.transparent ? k + 1 : k, options);
             // The same picture as the unranked call: every pixel has the same colour (or is transparent in both).
             expect(result.transparentIndex === null).toBe(plain.transparentIndex === null);
@@ -200,7 +200,7 @@ export { rankPalette };
         }
         // On the split image, red (the heaviest) is now entry 0.
         const clustering = await buildClustering(split);
-        const { palette } = await quantizeToIndicesWithPalette(split, rankPalette(await clustering.getSwatches(3)));
+        const { palette } = await quantizeToIndices(split, rankPalette(await clustering.getSwatches(3)));
         expect(Array.from(palette.subarray(0, 3))).toEqual([255, 0, 0]);
     });
 
@@ -340,10 +340,10 @@ export { rankPalette };
     // images, errors). Here: the guides' countThreads, as written there, and chooseFrom with the legend.
 
     // Pixels per chosen thread, most used first, leaving out threads no pixel was mapped to (it happens, more often with
-    // 'oklab'). `options` are quantizeToIndicesWithPalette's: dither as you will stitch, and pass `transparent: true` for
+    // 'oklab'). `options` are quantizeToIndices's with a palette: dither as you will stitch, and pass `transparent: true` for
     // an image with transparent areas, or they are counted to the nearest thread.
     async function countThreads(image, choice, options) {
-      const { indices, transparentIndex } = await quantizeToIndicesWithPalette(image, choice.palette, options);
+      const { indices, transparentIndex } = await quantizeToIndices(image, choice.palette, options);
       const counts = new Array(choice.indices.length).fill(0);
       for (const s of indices) {if (s !== transparentIndex) {counts[s]++;}}
       return choice.indices.map((j, s) => ({ thread: j, count: counts[s] })).filter((e) => e.count > 0).sort((x, y) => y.count - x.count);
@@ -374,12 +374,12 @@ export { rankPalette };
         const threads = new Uint8Array(120 * 3).map(() => (seed = (seed * 16807) % 2147483647) % 256);
         const pick = (chosen) => new Uint8Array(chosen.flatMap((i) => [threads[3 * i], threads[3 * i + 1], threads[3 * i + 2]]));
         const error = async (palette) => {
-            const mapped = (await quantizeWithPalette(photo, palette));
+            const mapped = (await quantize(photo, palette));
             let sum = 0;
             for (let i = 0; i < photo.length; i++) {if (i % 4 !== 3) {sum += (photo[i] - mapped[i]) ** 2;}}
             return sum;
         };
-        const { indices } = await quantizeToIndicesWithPalette(photo, threads);
+        const { indices } = await quantizeToIndices(photo, threads);
         const used = new Uint32Array(120);
         for (const index of indices) {used[index]++;}
         const clustering = await buildClustering({ data: photo, format: 'rgba', width: w });
@@ -478,7 +478,7 @@ export { rankPalette };
                 const last = frame.data.subarray((height - 1) * rowBytes, height * rowBytes);
                 for (let y = height; y < rows; y++) {data.set(last, (i * rows + y) * rowBytes);}
             });
-            const { palette: entries, indices, transparentIndex } = await quantizeToIndicesWithPalette(
+            const { palette: entries, indices, transparentIndex } = await quantizeToIndices(
                 { data, format: 'rgba', width, height: group.length * rows }, palette, { transparent: true, dither: 'ordered' });
             group.forEach((_, i) => {
                 results.push({ palette: entries, indices: indices.subarray(i * rows * width, (i * rows + height) * width), transparentIndex });
@@ -502,7 +502,7 @@ export { rankPalette };
             }
             return { data: frame, format: 'rgba', width: fw, height: fh };
         });
-        const one = (frame, palette) => quantizeToIndicesWithPalette(frame, palette, { transparent: true, dither: 'ordered' });
+        const one = (frame, palette) => quantizeToIndices(frame, palette, { transparent: true, dither: 'ordered' });
 
         it('is the function printed in the guides', async () => {
             const { readFile } = await import('fs/promises');
@@ -573,9 +573,9 @@ export { rankPalette };
                 { dither: 'ordered', transparent: 128 },
             ];
             for (const options of settings) {
-                const { indices } = await quantizeToIndicesWithPalette(stacked, palette, options);
+                const { indices } = await quantizeToIndices(stacked, palette, options);
                 for (let f = 0; f < frames.length; f++) {
-                    const own = (await quantizeToIndicesWithPalette(frames[f], palette, options)).indices;
+                    const own = (await quantizeToIndices(frames[f], palette, options)).indices;
                     expect(Array.from(indices.subarray(f * rows * fw, (f * rows + fh) * fw)), `${JSON.stringify(options)}, frame ${f}`).toEqual(Array.from(own));
                 }
             }
@@ -588,7 +588,7 @@ export { rankPalette };
             const expected = await Promise.all(frames.map((frame) => one(frame, palette)));
             const data = new Uint8Array(frames.length * fw * fh * 4);
             frames.forEach((frame, i) => data.set(frame.data, i * fw * fh * 4));
-            const { indices } = await quantizeToIndicesWithPalette({ data, format: 'rgba', width: fw, height: frames.length * fh }, palette, { transparent: true, dither: 'ordered' });
+            const { indices } = await quantizeToIndices({ data, format: 'rgba', width: fw, height: frames.length * fh }, palette, { transparent: true, dither: 'ordered' });
             const differs = frames.some((_, f) => Array.from(indices.subarray(f * fw * fh, (f + 1) * fw * fh)).some((v, j) => v !== expected[f].indices[j]));
             expect(differs).toBe(true);
         });
@@ -596,7 +596,7 @@ export { rankPalette };
 
     // "Dithering to a few inks: mix in light" (docs/api.md). The function is the docs' own, checked against their text.
     // Dithers an RGBA image ({ data, width }, or ImageData) to `inks` (flat RGB values, like `eink` above), mixing colours
-    // as light. Resolves like quantizeToIndicesWithPalette(image, inks, options): indices[i] is the entry of `inks` for
+    // as light. Resolves like quantizeToIndices(image, inks, options): indices[i] is the entry of `inks` for
     // pixel i. It dithers with Floyd–Steinberg unless `options.dither` says otherwise.
     async function ditherInLight(image, inks, options = {}) {
         if (image.format !== undefined && image.format !== 'rgba') {throw new TypeError(`Invalid image: ditherInLight takes RGBA data, got format '${image.format}'.`);}
@@ -619,7 +619,7 @@ export { rankPalette };
         }
         const palette = new Uint8ClampedArray(inks.length);
         for (let i = 0; i < inks.length; i += 3) {inLight(inks, palette, i);}
-        const result = await quantizeToIndicesWithPalette({ data, format: 'rgba', width: image.width }, new Uint8Array(palette), { dither: true, ...options });
+        const result = await quantizeToIndices({ data, format: 'rgba', width: image.width }, new Uint8Array(palette), { dither: true, ...options });
         result.palette.set(inks);   // the inks' own colours; with `transparent`, its entry stays after them
         return result;
     }
@@ -658,7 +658,7 @@ export { rankPalette };
         it('keeps the brightness that dithering sRGB values loses, with error diffusion and ordered', async () => {
             const original = brightness(pixels(photo));
             for (const dither of [true, 'ordered']) {
-                const srgb = await quantizeToIndicesWithPalette({ data: photo, format: 'rgba', width: w }, eink, { dither });
+                const srgb = await quantizeToIndices({ data: photo, format: 'rgba', width: w }, eink, { dither });
                 const light = await ditherInLight({ data: photo, width: w }, eink, { dither });
                 expect(brightness(inks(srgb.indices, eink)) / original, `${dither}: sRGB values come out too light`).toBeGreaterThan(1.3);
                 expect(brightness(inks(light.indices, eink)) / original, `${dither}: in light`).toBeCloseTo(1, 1);

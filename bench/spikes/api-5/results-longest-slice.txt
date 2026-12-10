@@ -1,0 +1,7 @@
+node v22.23.5, 2026-12-10; longest slice (and how many slices passed 20 ms) and total, 3 runs each, ms
+4 MP noise                 before longest 48.2 (9 > 20) / 38.7 (9 > 20) / 40.3 (7 > 20) total 11507 / 13654 / 10837
+4 MP noise                 after  longest 54.7 (10 > 20) / 41.5 (7 > 20) / 42.6 (8 > 20) total 10905 / 11222 / 11299
+4 MP noise, precision 6    before longest 66.8 (4 > 20) / 32.4 (3 > 20) / 25.2 (3 > 20) total 1327 / 1300 / 1288
+4 MP noise, precision 6    after  longest 31.0 (4 > 20) / 25.8 (1 > 20) / 26.2 (2 > 20) total 1271 / 1092 / 1106
+12 MP gradient + noise     before longest 35.7 (5 > 20) / 44.4 (4 > 20) / 46.9 (4 > 20) total 2808 / 2724 / 2772
+12 MP gradient + noise     after  longest 48.9 (4 > 20) / 45.3 (2 > 20) / 41.5 (4 > 20) total 2633 / 2498 / 2541

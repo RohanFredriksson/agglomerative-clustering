@@ -81,13 +81,13 @@ Entries keep their place as `k` grows (split order), so palettes nest. For swatc
 **A colour-count slider:** cluster once, then cut and map as often as you like.
 
 ```js
-import { buildClustering, quantizeWithPalette } from 'agglomerative-clustering';
+import { buildClustering, quantize } from 'agglomerative-clustering';
 
 const clustering = await buildClustering(imageData);                   // the expensive step, done once
 
 slider.oninput = async () => {
   const palette = await clustering.getPalette(Number(slider.value));        // under 1 ms for any k
-  ctx.putImageData(await quantizeWithPalette(imageData, palette), 0, 0);   // a few ms at 768×512
+  ctx.putImageData(await quantize(imageData, palette), 0, 0);   // a few ms at 768×512
 };
 ```
 
@@ -122,10 +122,10 @@ The photo beside its rendering in seven inks, Floyd–Steinberg. The picture use
 
 <!-- snippet eink -->
 ```js
-import { quantizeToIndicesWithPalette } from 'agglomerative-clustering';
+import { quantizeToIndices } from 'agglomerative-clustering';
 
 const inks = new Uint8Array([0,0,0, 255,255,255, 0,255,0, 0,0,255, 255,0,0, 255,255,0, 255,128,0]);   // black white green blue red yellow orange
-const { indices } = await quantizeToIndicesWithPalette(image, inks, { dither: 'floyd-steinberg' });   // one entry of `inks` per pixel
+const { indices } = await quantizeToIndices(image, inks, { dither: 'floyd-steinberg' });   // one entry of `inks` per pixel
 ```
 
 Guides: [Fixed palettes](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#fixed-palettes-e-ink-thread-bricks); the recipe: [Dithering to a few inks: mix in light](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#dithering-to-a-few-inks-mix-in-light).
@@ -138,11 +138,11 @@ Guides: [Fixed palettes](https://github.com/RohanFredriksson/agglomerative-clust
 
 <!-- snippet threads -->
 ```js
-import { buildClustering, quantizeToIndicesWithPalette } from 'agglomerative-clustering';
+import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
 
 const clustering = await buildClustering(image);
 const choice = await clustering.chooseFrom(chart, 12);   // chart: a flat RGB Uint8Array of the colours you can buy
-const { indices } = await quantizeToIndicesWithPalette(image, choice.palette);   // choice.indices: positions in `chart`
+const { indices } = await quantizeToIndices(image, choice.palette);   // choice.indices: positions in `chart`
 ```
 
 Guide: [Fixed palettes](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#fixed-palettes-e-ink-thread-bricks), with a stitch count for the shopping list.
@@ -185,10 +185,10 @@ One palette for the clip, then ordered dithering: a pixel's colour depends only 
 
 <!-- snippet animation -->
 ```js
-import { buildClustering, quantizeToIndicesWithPalette } from 'agglomerative-clustering';
+import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
 
 const palette = await (await buildClustering(image)).getPalette(12);   // one palette for every frame
-const frame = await quantizeToIndicesWithPalette(image, palette, { dither: 'ordered' });   // repeat for each frame
+const frame = await quantizeToIndices(image, palette, { dither: 'ordered' });   // repeat for each frame
 ```
 
 Guides: [Animated GIFs and sets of images](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#animated-gifs-and-sets-of-images), [video frames](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#live-video-and-camera-frames).
@@ -225,12 +225,12 @@ The one-shot functions (`buildPalette`, `quantize`, …) do every step for you. 
 |---|---|---|---|
 | a palette (flat RGB) | `buildPalette` | `clustering.getPalette(k)` | |
 | a palette with each colour's share | `buildSwatches` | `clustering.getSwatches(k)` | |
-| the image reduced to those colours | `quantize` | `clustering.quantize(image, k)` | `quantizeWithPalette` |
-| palette indices (GIF, PNG-8) | `quantizeToIndices` | `clustering.quantizeToIndices(image, k)` | `quantizeToIndicesWithPalette` |
+| the image reduced to those colours | `quantize` | `clustering.quantize(image, k)` | `quantize(image, palette)` |
+| palette indices (GIF, PNG-8) | `quantizeToIndices` | `clustering.quantizeToIndices(image, k)` | `quantizeToIndices(image, palette)` |
 | its error curve, for choosing a palette size | | `clustering.getClusteringInfo()` | |
 | the `k` entries of a fixed palette (threads, bricks) that best fit | | `clustering.chooseFrom(palette, k)` | |
 
-A clustering you hold has **methods** that take the colours from it, and **`…WithPalette`** takes colours you supply; with neither, the image is clustered for you. `buildClustering` builds a clustering, and `init` loads the WebAssembly module (optional). Most code only needs the first column.
+A clustering you hold has **methods** that take the colours from it, and `quantize` and `quantizeToIndices` take colours you supply in place of `k`; with neither, the image is clustered for you. `buildClustering` builds a clustering, and `init` loads the WebAssembly module (optional). Most code only needs the first column.
 
 The names say how much work a call does (`build…` clusters, `get…` cuts what you hold, `quantize…` maps pixels): see [Naming](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#naming).
 

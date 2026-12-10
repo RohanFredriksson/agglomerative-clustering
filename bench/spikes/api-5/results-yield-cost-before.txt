@@ -1,0 +1,34 @@
+Chrome/158.0.0.0, 2026-12-10
+1. One yield, alone (median of 5 rounds of 300)
+   channel        14 µs
+   reuse           4 µs
+   scheduler       3 µs
+   timeout      4149 µs
+   performance.now()   114 ns
+
+2. Sliced against one-shot (median of 5, alternating)
+   size        call                   one-shot   variant                       sliced   change  yields  per yield  longest slice
+   768x512     buildClustering        clock reads in one sliced call (10 ms): 51489
+   768x512     buildClustering          132.0 ms channel 10 ms                 151.3 ms   14.6%     15    1287 µs   10.3 ms
+   768x512     buildClustering          132.0 ms scheduler 10 ms               153.3 ms   16.1%     14    1521 µs   10.4 ms
+   768x512     buildClustering          132.0 ms channel never, fake clock     133.7 ms    1.3%      0    1700 µs          
+   768x512     quantize(image, 16)    clock reads in one sliced call (10 ms): 51518
+   768x512     quantize(image, 16)      134.0 ms channel 10 ms                 158.2 ms   18.1%     14    1729 µs   10.2 ms
+   768x512     quantize(image, 16)      134.0 ms scheduler 10 ms               149.4 ms   11.5%     13    1185 µs   10.4 ms
+   768x512     quantize(image, 16)      134.0 ms channel never, fake clock     136.4 ms    1.8%      0    2400 µs          
+   1920x1280   buildClustering        clock reads in one sliced call (10 ms): 345361
+   1920x1280   buildClustering         1321.9 ms channel 10 ms                1295.7 ms   -2.0%    125    -210 µs   12.6 ms
+   1920x1280   buildClustering         1321.9 ms scheduler 10 ms              1249.4 ms   -5.5%    120    -604 µs   12.5 ms
+   1920x1280   buildClustering         1321.9 ms channel never, fake clock    1278.0 ms   -3.3%      0  -43900 µs          
+   1920x1280   quantize(image, 16)    clock reads in one sliced call (10 ms): 345508
+   1920x1280   quantize(image, 16)     1347.8 ms channel 10 ms                1358.1 ms    0.8%    124      83 µs   12.4 ms
+   1920x1280   quantize(image, 16)     1347.8 ms scheduler 10 ms              1370.5 ms    1.7%    123     185 µs   13.1 ms
+   1920x1280   quantize(image, 16)     1347.8 ms channel never, fake clock    1291.9 ms   -4.1%      0  -55900 µs          
+   4000x2667   buildClustering        clock reads in one sliced call (10 ms): 631459
+   4000x2667   buildClustering         3744.3 ms channel 10 ms                4029.2 ms    7.6%    381     748 µs   21.5 ms
+   4000x2667   buildClustering         3744.3 ms scheduler 10 ms              4460.5 ms   19.1%    355    2017 µs   19.0 ms
+   4000x2667   buildClustering         3744.3 ms channel never, fake clock    4033.5 ms    7.7%      0  289200 µs          
+   4000x2667   quantize(image, 16)    clock reads in one sliced call (10 ms): 632179
+   4000x2667   quantize(image, 16)     3779.2 ms channel 10 ms                4033.6 ms    6.7%    377     675 µs   21.8 ms
+   4000x2667   quantize(image, 16)     3779.2 ms scheduler 10 ms              4001.1 ms    5.9%    368     603 µs   21.3 ms
+   4000x2667   quantize(image, 16)     3779.2 ms channel never, fake clock    3969.1 ms    5.0%      0  189900 µs          

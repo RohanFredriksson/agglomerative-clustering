@@ -258,6 +258,11 @@ private:
     std::vector<uint32_t> bin_of;
     uint32_t total_weight = 0;
 
+    // Slicing the merge loop (clock_expired)
+    unsigned clock_stride = 4;
+    unsigned until_clock = 4;
+    double last_clock = 0.0;
+
     // Building and merging
     size_t n = 0;
     int shift = 0;
@@ -493,16 +498,32 @@ private:
         return true;
     }
 
+    // The merge loop reads the clock every `clock_stride` iterations, and adapts the stride so that a read comes about
+    // every 0.125 to 0.5 ms: iterations range from under a microsecond to milliseconds, and in a browser a read (a call
+    // out to performance.now()) costs about 0.2 microseconds, which every 4 iterations was about 10% of the time. When
+    // iterations get dearer the stride halves at the next read, so a slice still ends close to its deadline. The stride
+    // only decides where a slice ends, never what is computed.
+    bool clock_expired(double deadline) {
+        const double now = emscripten_get_now();
+        const double since = now - this->last_clock;
+        if (since < 0.125 && this->clock_stride < 256) {this->clock_stride *= 2;}
+        else if (since > 0.5 && this->clock_stride > 1) {this->clock_stride /= 2;}
+        this->until_clock = this->clock_stride;
+        this->last_clock = now;
+        return now >= deadline;
+    }
+
     // Ward's criterion is reducible, so merging mutual cheapest partners as the chain finds them gives the
     // same hierarchy as always merging the globally cheapest pair.
     bool merge_some(bool timed, double deadline) {
         AgglomerativeClustering::WardGrid& grid = *this->grid;
         // A review of the grid's size left unfinished by the last slice comes first: nothing may query the grid during one.
         if (grid.reviewing() && !grid.reindex(timed, deadline)) {return false;}
-        unsigned iterations = 0;
+        // The stride adapts to the time merging takes, so the time spent before merging in this slice doesn't count.
+        if (timed) {this->last_clock = emscripten_get_now();}
         while (grid.size() > 1) {
 
-            if (timed && (++iterations & 3u) == 0 && emscripten_get_now() >= deadline) {return false;}
+            if (timed && --this->until_clock == 0 && this->clock_expired(deadline)) {return false;}
 
             if (this->chain.empty()) {
                 while (!grid.is_alive(this->next_start)) {this->next_start++;}

@@ -245,7 +245,7 @@ Leave out `transparent` from the `quantizeToIndices` call for an opaque image, a
 One palette for a whole animation (or a set of images that should share colours) keeps colours from flickering between frames. Cluster a sample of the frames as one image, by putting their pixels end to end, then map every frame with that clustering:
 
 ```js
-import { buildClustering, quantizeToIndicesWithPalette } from 'agglomerative-clustering';
+import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
 
 // `frames` are { data, format: 'rgba', width, height }. Every 5th one, end to end, is one image to cluster.
 const sample = frames.filter((_, i) => i % 5 === 0);
@@ -259,12 +259,12 @@ for (const frame of frames) {
   // The same colours at the same indices in every frame, and the transparent entry (when a frame has transparent pixels)
   // right after them: index 255, or fewer when the sample has fewer than 255 colours. Ordered dithering is a fixed pattern, so the parts of the picture that don't move stay the same from
   // frame to frame; error diffusion would make them shimmer.
-  const { palette, indices, transparentIndex } = await quantizeToIndicesWithPalette(frame, shared, { transparent: true, dither: 'ordered' });
+  const { palette, indices, transparentIndex } = await quantizeToIndices(frame, shared, { transparent: true, dither: 'ordered' });
   gif.writeFrame(indices, width, height, { palette: toEntries(palette), transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 })
 }
 ```
 
-- **Cut once, map with the palette.** A palette passed to `quantizeToIndicesWithPalette` has the transparent entry added after it, so 255 colours make at most 256 entries. Cutting per frame instead (`clustering.quantizeToIndices(frame, 256)`) gives a frame without transparent pixels 256 colours, a finer cut with one colour split in two, so still parts of the picture would change colour between frames.
+- **Cut once, map with the palette.** A palette passed to `quantizeToIndices` has the transparent entry added after it, so 255 colours make at most 256 entries. Cutting per frame instead (`clustering.quantizeToIndices(frame, 256)`) gives a frame without transparent pixels 256 colours, a finer cut with one colour split in two, so still parts of the picture would change colour between frames.
 - **A frame with no transparent pixels has no transparent entry**, so its palette is one entry shorter; a GIF with one global palette can use the longer one throughout. Take the transparent entry's index from `transparentIndex` (it is `shared.length / 3`: 255 when the sample has that many colours, fewer for an animation of few colours, such as pixel art).
 - **Every frame of a GIF has its size.** The example writes all frames at `width` × `height`; for a set of photos of different shapes, resize them to one size first (sharp: `resize(width, height, { fit: 'contain', background })` letterboxes). Clustering the sample doesn't need this: the frames are joined as pixels, without a width.
 - **In parallel:** with the worker entry, a few `createWorker()`s map frames side by side. On small frames (320×240) the cost of sending them across outweighs the gain.
@@ -291,7 +291,7 @@ async function mapFramesInBatches(frames, palette, batch = 12) {
       const last = frame.data.subarray((height - 1) * rowBytes, height * rowBytes);
       for (let y = height; y < rows; y++) {data.set(last, (i * rows + y) * rowBytes);}
     });
-    const { palette: entries, indices, transparentIndex } = await quantizeToIndicesWithPalette(
+    const { palette: entries, indices, transparentIndex } = await quantizeToIndices(
       { data, format: 'rgba', width, height: group.length * rows }, palette, { transparent: true, dither: 'ordered' });
     group.forEach((_, i) => {
       results.push({ palette: entries, indices: indices.subarray(i * rows * width, (i * rows + height) * width), transparentIndex });
@@ -441,7 +441,7 @@ Mapping a large image can take seconds: a 6-megapixel photo (3072×2048) took 0.
 
 ```js
 const controller = new AbortController();  // cancel with controller.abort()
-const indexed = await quantizeToIndicesWithPalette(image, palette, {
+const indexed = await quantizeToIndices(image, palette, {
   dither: 'ordered',
   signal: controller.signal,
   onProgress: (fraction) => bar.value = fraction,
@@ -486,18 +486,18 @@ const palette = await clustering.getPalette(8);
 
 ## Fixed palettes: e-ink, thread, bricks
 
-Hardware, craft and print often have a palette you didn't choose. `quantizeToIndicesWithPalette(image, palette, options?)` maps to it and gives indices in *your* palette's order (what firmware, thread charts and parts lists need):
+Hardware, craft and print often have a palette you didn't choose. `quantizeToIndices(image, palette, options?)` maps to it and gives indices in *your* palette's order (what firmware, thread charts and parts lists need):
 
 ```js
 const eink = [0,0,0, 255,255,255, 0,255,0, 0,0,255, 255,0,0, 255,255,0, 255,128,0];   // black white green blue red yellow orange
-const { indices } = await quantizeToIndicesWithPalette({ data, format: 'rgba', width }, eink, { dither: true });
+const { indices } = await quantizeToIndices({ data, format: 'rgba', width }, eink, { dither: true });
 // indices[i] is the entry of `eink` for pixel i: pack it to 4 bits per pixel for the panel
 ```
 
 - **Undithered, every pixel gets its nearest entry** (ties go to the smaller RGB value, and a repeated entry gets its first index). Dithering diffuses the error to the neighbours, and keeps working when the palette can't reach the image's colours: saturated cyan with the seven e-ink inks comes out as an even mix of white, green and blue, not solid blue.
 - **Photos come out too light on the panel?** With a few widely spaced inks, dithering mixes sRGB values (gamma-encoded numbers) where the panel mixes light, and photos come out up to 2.6 times too bright. `ditherInLight` in [Dithering to a few inks: mix in light](api.md#dithering-to-a-few-inks-mix-in-light) is a drop-in replacement for the call above that mixes in light: use it with error diffusion (the default) for stills, or `{ dither: 'ordered' }` where a fixed pattern matters (an animated or partly refreshed display). See [Choosing a dither method](api.md#choosing-a-dither-method).
 - **Colour space is a choice here too, and the answer differs from clustering.** `'oklab'` keeps skin tones from going olive when mapping *without* dithering. With small palettes of widely spaced inks (e-ink, grey levels), dither in light with the function above and leave `colorSpace` out: without it every method makes photos too light, and OKLab more so in black and white.
-- **Choosing N colours from a fixed set** (the 12 threads that best represent a photo out of 400) is `clustering.chooseFrom(palette, k)`: `palette` is the flat RGB chart and `k` the number of entries to choose. It returns `{ indices, palette }`: `indices` are positions in the chart, ascending (not ranked: the order says nothing about use), and `palette` their colours, ready for `quantizeToIndicesWithPalette`. It always gives exactly `k` entries. It is a good choice, not always the best one.
+- **Choosing N colours from a fixed set** (the 12 threads that best represent a photo out of 400) is `clustering.chooseFrom(palette, k)`: `palette` is the flat RGB chart and `k` the number of entries to choose. It returns `{ indices, palette }`: `indices` are positions in the chart, ascending (not ranked: the order says nothing about use), and `palette` their colours, ready for `quantizeToIndices(image, palette)`. It always gives exactly `k` entries. It is a good choice, not always the best one.
   - **How it chooses.** It cuts the clustering, snaps each cut colour to its nearest entry, and cuts finer until `k` distinct entries appear; after clustering this takes about a millisecond. On the Kodak photos with large charts that start beat "the N most used threads" by about 3 to 4 dB PSNR at 6 to 12 threads; the gain shrinks as N grows. It then swaps entries in and out while a swap brings the mapped image closer to the photo. That can find an entry that serves several of the image's colours at once, which snapping each cut colour can't. On the 24 Kodak photos with a 584-colour chart, mapped in RGB without dithering, the swaps lowered the mean ΔE2000 of the starting choice from 9.25 to 8.52 at 6 threads and from 7.77 to 7.13 at 12 (better on 19 and 21 of the 24 photos, worse on 4 and 3), and raised PSNR by 0.4 to 0.45 dB<!-- bench/spikes/fixed-subset-oklab/measure.mjs → results.txt -->. The swaps work on 1024 swatches, so their time doesn't grow with the image.
   - **Which space to score in.** `chooseFrom` scores in sRGB values by default, like the library's `colorSpace`, whatever space the clustering was made in. Pass `{ colorSpace: 'oklab' }` for a lower mean ΔE2000, which on the page shows as a closer match in large soft areas such as backgrounds and skin; the gain follows the space the search scores in, not the one you map in. But it can grey out small vivid areas: with 12 of 584 threads it lowered the mean ΔE2000 on the Kodak photos from 7.13 to 6.87, yet the most saturated pixels (8.6% of them) came out further off (10.74 against 9.85) and duller, and on the parrots photo at 16 threads the pink cheek patch and a teal feather turned grey (seen by eye in an exploratory test). From 24 threads that cost was gone, and with a few widely spaced colours OKLab was better throughout: with 4 of 26 pigments, a mean ΔE2000 of 18.7 against 23.3<!-- bench/spikes/fixed-subset-oklab/accents.mjs → results-accents.txt; measure.mjs → results.txt -->. So for embroidery and other small vivid details, keep the default and compare both on your images; for a handful of paints or inks, use `{ colorSpace: 'oklab' }`. The snapping step stays in RGB: only the search's space was measured to matter.
   - **Speed:** each pass of the swaps sweeps the swatches once per entry in the chart: 18 ms for 12 of 584 threads and 34 ms for 40, 26 to 48 ms for 12 to 40 of 1000 (medians on the Kodak photos, 86 ms at worst; with `{ colorSpace: 'oklab' }`, 22 to 49 ms and 30 to 64 ms)<!-- bench/spikes/choose-from/speed.mjs → results-speed.txt: clustering.chooseFrom itself -->. A worker's `handle.chooseFrom(palette, k)` and `loaded.chooseFrom(palette, k)` run it in the worker, so the page doesn't wait for it.
@@ -505,7 +505,7 @@ const { indices } = await quantizeToIndicesWithPalette({ data, format: 'rgba', w
 
   ```js
   // Off the page: with 'agglomerative-clustering/worker', `worker.cluster(image)` or `worker.load(clustering)` gives a handle whose chooseFrom runs in the worker.
-  import { buildClustering, quantizeToIndicesWithPalette } from 'agglomerative-clustering';
+  import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
 
   const clustering = await buildClustering(image);
   const choice = await clustering.chooseFrom(threads, 12);      // { indices, palette }: pass { colorSpace: 'oklab' } to score in OKLab: lower mean error, can grey out small vivid areas
@@ -515,10 +515,10 @@ const { indices } = await quantizeToIndicesWithPalette({ data, format: 'rgba', w
   // [{ thread: 213, count: 4120 }, ...]: most used first, without threads no pixel was mapped to
 
   // Pixels per chosen thread, most used first, leaving out threads no pixel was mapped to (it happens, more often with
-  // 'oklab'). `options` are quantizeToIndicesWithPalette's: dither as you will stitch, and pass `transparent: true` for
+  // 'oklab'). `options` are quantizeToIndices's with a palette: dither as you will stitch, and pass `transparent: true` for
   // an image with transparent areas, or they are counted to the nearest thread.
   async function countThreads(image, choice, options) {
-    const { indices, transparentIndex } = await quantizeToIndicesWithPalette(image, choice.palette, options);
+    const { indices, transparentIndex } = await quantizeToIndices(image, choice.palette, options);
     const counts = new Array(choice.indices.length).fill(0);
     for (const s of indices) {if (s !== transparentIndex) {counts[s]++;}}
     return choice.indices.map((j, s) => ({ thread: j, count: counts[s] })).filter((e) => e.count > 0).sort((x, y) => y.count - x.count);
@@ -610,7 +610,7 @@ const rankPalette = (swatches) => new Palette(rankSwatches(swatches).flatMap((s)
 // added after the palette when the image has transparent pixels, so cut 255 for a 256-entry GIF (an opaque image then
 // gets 255 colours, one fewer than quantizeToIndices(image, 256)).
 const clustering = await buildClustering(image, { transparent: true });
-const result = await quantizeToIndicesWithPalette(image, rankPalette(await clustering.getSwatches(255)), { transparent: true });
+const result = await quantizeToIndices(image, rankPalette(await clustering.getSwatches(255)), { transparent: true });
 
 // By pixels mapped, which can differ (most of all with dithering): count each entry's pixels, sort, and renumber.
 // The transparent entry, if there is one, stays last, so `transparentIndex` and `colors` keep their meaning.
@@ -715,7 +715,7 @@ This library takes **decoded pixels**, not files, URLs or image elements: decode
 | color-thief `getPalette(image, n)` | `buildPalette(image, n, { precision: 6 })` | Flat bytes; `[[r, g, b], …]` is one line ([Converting the output](#converting-the-output)). |
 | get-image-colors | `rankSwatches(await buildSwatches(image, n))` ([Heaviest first](#heaviest-first)) | Objects with `hex` and `share`, most-used first. |
 | node-vibrant's named swatches (Vibrant, Muted, …) | `buildSwatches(image, 16)`, then choose by saturation and lightness yourself ([Picking colours from swatches](#picking-colours-from-swatches)) | There are no named roles: these colours are averages, more muted than node-vibrant's picks. |
-| image-q `buildPalette` and `applyPalette` | `quantize(image, k, { dither })`, or `buildPalette` then `quantizeWithPalette` | Same idea, one call; `quantizeToIndices` for indexed output. |
+| image-q `buildPalette` and `applyPalette` | `quantize(image, k, { dither })`, or `buildPalette` then `quantize(image, palette)` | Same idea, one call; `quantizeToIndices` for indexed output. |
 
 - **Expect different colours.** The palettes are the ones with the least error, not the most vivid or the most frequent, so they won't match what you had (a mean ΔE2000 of 12 to 14 between matched colours, against color-thief, get-image-colors and node-vibrant, in testing).
 - **Speed.** color-thief and node-vibrant sample pixels, so they are quick on photos; the exact default here is several times slower at photo sizes. With `precision: 6` it was level with color-thief at 12 megapixels; downscaling helps both. Against image-q it was 4 to 6 times faster.

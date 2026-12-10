@@ -1,0 +1,17 @@
+Chrome/158.0.0.0, 2026-12-10
+size        call                                 one-shot     sliced   change   longest block: one-shot  sliced
+768x512     buildClustering                       130.0 ms    146.9 ms   13.0%        130.0 ms   146.9 ms
+768x512     buildClustering precision 6            41.7 ms     47.5 ms   13.9%         41.7 ms    47.5 ms
+768x512     quantize(image, 16)                   133.0 ms    150.3 ms   13.0%        133.0 ms   150.3 ms
+768x512     quantize(image, palette)                5.0 ms      5.1 ms    2.0%          5.0 ms     5.1 ms
+768x512     quantize(image, palette) dithered      24.8 ms     25.3 ms    2.0%         24.8 ms    25.3 ms
+1920x1280   buildClustering                      1086.4 ms   1195.9 ms   10.1%       1086.4 ms  1195.9 ms
+1920x1280   buildClustering precision 6           127.0 ms    135.3 ms    6.5%        127.0 ms   135.3 ms
+1920x1280   quantize(image, 16)                  1097.1 ms   1224.0 ms   11.6%       1097.1 ms  1224.0 ms
+1920x1280   quantize(image, palette)               35.0 ms     37.3 ms    6.6%         35.0 ms    37.3 ms
+1920x1280   quantize(image, palette) dithered     149.5 ms    153.0 ms    2.3%        149.5 ms   153.0 ms
+4000x2667   buildClustering                      3643.7 ms   3783.4 ms    3.8%       3643.7 ms  3783.4 ms
+4000x2667   buildClustering precision 6           276.5 ms    286.4 ms    3.6%        276.5 ms   286.4 ms
+4000x2667   quantize(image, 16)                  3757.8 ms   3773.4 ms    0.4%       3757.8 ms  3773.4 ms
+4000x2667   quantize(image, palette)              121.4 ms    130.2 ms    7.2%        121.4 ms   130.2 ms
+4000x2667   quantize(image, palette) dithered     611.3 ms    649.4 ms    6.2%        611.3 ms   649.4 ms

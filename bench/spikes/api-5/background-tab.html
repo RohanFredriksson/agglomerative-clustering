@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<!--
+  5.0 review, D3 follow-up: does a sliced call slow down when its tab is hidden? Headless and Xvfb Chromium keep every
+  tab visible, so this has to run in a real browser:
+    npm run build && npm run demo
+    open http://localhost:8080/bench/spikes/api-5/background-tab.html, press Start, switch to another tab (or minimise
+    the window) for a while, come back. Run it in each browser; "Long" also covers what happens after 5 minutes hidden.
+  Each round runs the same clustering once in one go and once sliced (an unaborted `signal`, which is what makes a 4.x
+  call slice), and records how long each took and whether the tab was visible the whole time, hidden the whole time,
+  or changed during it. The summary compares the medians.
+-->
+<html lang="en">
+<meta charset="utf-8">
+<title>Sliced calls in a hidden tab</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+  pre { background: #f4f4f4; padding: 1rem; white-space: pre-wrap; }
+  button { font: inherit; padding: .3rem .8rem; margin-right: .5rem; }
+</style>
+<h1>Sliced calls in a hidden tab</h1>
+<p>Press a button, then switch to another tab or minimise the window, and come back. Keep the tab hidden for at least
+  a minute ("Short") or more than five minutes ("Long", for timer throttling and tab freezing).</p>
+<p><button id="short">Start: short (3 min)</button><button id="long">Start: long (12 min)</button><button id="copy" disabled>Copy results</button></p>
+<pre id="out">Loading…</pre>
+<script type="module">
+import * as ac from '/dist/index.mjs';
+
+const out = document.getElementById('out');
+const lines = [];
+const log = (line) => {lines.push(line); out.textContent = lines.join('\n');};
+
+// A 1920 x 1280 image with many colours: a gradient with noise, so a clustering takes about a second.
+const width = 1920, height = 1280;
+const data = new Uint8ClampedArray(width * height * 4);
+let s = 1;
+for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i += 4) {
+        s = (s * 1103515245 + 12345) >>> 0;
+        data[i] = (x * 255 / width + (s & 31)) & 255;
+        data[i + 1] = (y * 255 / height + ((s >>> 5) & 31)) & 255;
+        data[i + 2] = ((x + y) * 128 / width + ((s >>> 10) & 31)) & 255;
+        data[i + 3] = 255;
+    }
+}
+const image = new ImageData(data, width, height);
+await ac.init();
+log(`${navigator.userAgent}\n${new Date().toISOString()}\nReady.`);
+
+// Visibility seen during a call: 'visible', 'hidden', or 'mixed' if it changed while the call ran.
+const timed = async (run) => {
+    const start = document.visibilityState;
+    let changed = false;
+    const onChange = () => {changed = true;};
+    document.addEventListener('visibilitychange', onChange);
+    const t0 = performance.now();
+    await run();
+    const ms = performance.now() - t0;
+    document.removeEventListener('visibilitychange', onChange);
+    return { ms, seen: changed || document.visibilityState !== start ? 'mixed' : start };
+};
+
+const median = (v) => v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : NaN;
+const run = async (minutes) => {
+    for (const b of document.querySelectorAll('button')) {b.disabled = true;}
+    const results = { 'one go': { visible: [], hidden: [], mixed: [] }, sliced: { visible: [], hidden: [], mixed: [] } };
+    const end = performance.now() + minutes * 60000;
+    const began = performance.now();
+    while (performance.now() < end) {
+        for (const [name, options] of [['one go', {}], ['sliced', { signal: new AbortController().signal }]]) {
+            const { ms, seen } = await timed(() => ac.buildClustering(image, options));
+            results[name][seen].push(ms);
+            log(`${((performance.now() - began) / 1000).toFixed(0).padStart(4)} s  ${name.padEnd(6)}  ${seen.padEnd(7)}  ${ms.toFixed(0).padStart(7)} ms`);
+        }
+    }
+    log('\nMedians (count):');
+    for (const seen of ['visible', 'hidden', 'mixed']) {
+        const a = results['one go'][seen], b = results.sliced[seen];
+        log(`  ${seen.padEnd(7)}  one go ${median(a).toFixed(0).padStart(6)} ms (${a.length})   sliced ${median(b).toFixed(0).padStart(6)} ms (${b.length})`);
+    }
+    for (const b of document.querySelectorAll('button')) {b.disabled = false;}
+};
+document.getElementById('short').onclick = () => run(3);
+document.getElementById('long').onclick = () => run(12);
+document.getElementById('copy').onclick = () => navigator.clipboard.writeText(lines.join('\n'));
+</script>

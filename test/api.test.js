@@ -88,8 +88,9 @@ describe('the declarations', () => {
     });
 
     // 4.0 removed everything 3.x deprecated (the get… names of the functions that cluster, the …FromClustering functions).
-    it('mark nothing deprecated', () => {
-        const expected = [];
+    // 4.4 deprecates the …WithPalette functions, which 5.0 removes (quantize and quantizeToIndices take a palette).
+    it('mark only the …WithPalette functions deprecated', () => {
+        const expected = ['quantizeToIndicesWithPalette', 'quantizeWithPalette'];
         const isDeprecated = (symbol) => resolved(symbol).getJsDocTags(checker).some((tag) => tag.name === 'deprecated');
         for (const fileName of ['index.d.ts', 'worker.d.ts']) {
             const marked = moduleExports(fileName).filter(isDeprecated).map((symbol) => symbol.name).sort();

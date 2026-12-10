@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.4.0
+
+### Added
+- **`quantize` and `quantizeToIndices` take a palette where `k` goes.** `quantize(image, palette, options?)` maps to the palette, as `quantizeWithPalette` does, and `quantizeToIndices(image, palette, options?)` gives indices into it, as `quantizeToIndicesWithPalette` does: the same palettes (a `Palette`, a `Uint8Array`, `Uint8ClampedArray` or plain array of RGB bytes), options, errors and results, with the transparent entry added after the palette. A number is a colour count, as before. On the main entry, on a worker from `createWorker()` and in the shared worker. Nothing is clustered with a palette, so `precision`, `alpha` and (for `quantize`) `transparent` are `invalid-argument` errors there, now with a hint saying why (the same hint now comes with those options on `clustering.quantize` and the handles' mapping methods); in TypeScript they don't compile. This is the call 5.0 keeps, so code written to it needs no change for 5.0 (ROADMAP "5.0"). A second argument that is neither a number nor a palette gets the same `Invalid k` error as before, which now also says a palette is accepted, and the `out-of-memory` advice names `quantize(image, palette)`. No existing call changes what it returns.
+
+### Changed
+- **Sliced calls (with `signal` or `onProgress`) are faster in browsers.** The merge loop read the clock every 4 iterations, and in Chromium each read costs about 0.2 µs, so sliced clustering took 8% to 14% longer than one-shot. It now reads it about every 0.125 to 0.5 ms (about 50 times less often), which brings that to −0.6% to 6.2% on kodim23 from 0.4 to 10.7 megapixels in headless Chromium. <!-- bench/spikes/api-5/clock-stride.mjs, results-clock-stride.txt; read counts and slice lengths: yield-cost.mjs, results-yield-cost-before.txt, results-yield-cost-after.txt --> The longest slices measured are as long as before (10.5, 12 and 21 ms at those sizes) and output is unchanged; one-shot calls never read the clock. The `.wasm` grows by 204 bytes.
+
+### Deprecated
+- **`quantizeWithPalette` and `quantizeToIndicesWithPalette`**, on both entries: use `quantize(image, palette)` and `quantizeToIndices(image, palette)`. They are marked `@deprecated` in the types and the API reference and keep working, without a warning, through 4.x; 5.0 removes them. The handles' methods of those names are unchanged. The README, guides and demo use the new form.
+
 ## 4.3.3
 
 ### Changed
