@@ -402,7 +402,7 @@ export type QuantizeIndexOptions = QuantizeOptions & IndexOptions;
  * The options of `clustering.quantizeToIndices` and `quantizeToIndices(image, palette)`: mapping and indexed-output options.
  *
  * @deprecated Removed in 5.0, where the palette form's options are named `PaletteIndexOptions` (these, without
- *     `colorSpace` and `width`).
+ *     `colorSpace` and `width`). In 4.x, write `MappingOptions & IndexOptions`.
  */
 export type MappingIndexOptions = MappingOptions & IndexOptions;
 
@@ -421,7 +421,8 @@ interface IndexedImageFields {
      * Flat RGB bytes, one entry per index, including the transparent entry if there is one. Empty for an image with no
      * pixels. An image with pixels but no visible colour has a single black entry, or with `transparent`, just
      * the transparent entry. A `Palette`, so it carries the colour space it was matched in. This is what an encoder wants
-     * (a GIF or palette PNG has the transparent entry in its palette); to map with these colours again, use `colors`.
+     * (a GIF or palette PNG has the transparent entry in its palette); to map with these colours again, use `colors`
+     * (`palette` in 5.0).
      *
      * @deprecated Read `entries`, the same bytes (since 4.5.0). In 5.0 `palette` means what `colors` holds here, the
      *     colours without the transparent entry, so an encoder that reads `palette` would lose that entry.
@@ -490,8 +491,8 @@ export function init(options?: InitOptions): Promise<void>;
 
 /**
  * Builds the colour hierarchy for an image: the expensive step, done once. The result is a `Clustering` (opaque bytes) you can
- * cache or store next to the image. Cut it to a palette of any size with `clustering.getPalette(k)`, or map pixels
- * with `clustering.quantize(image, k)`. An image with no visible pixels gives a clustering that cuts to an empty palette.
+ * cache or store next to the image. Cut it to a palette of any size with `clustering.getPalette(k)`, and map pixels
+ * with `quantize(image, palette)`. An image with no visible pixels gives a clustering that cuts to an empty palette.
  */
 export function buildClustering(image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
 /**

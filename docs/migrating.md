@@ -6,7 +6,7 @@ Upgrading from an earlier major version, and replacing names deprecated along th
 
 5.0 is being designed now (ROADMAP "5.0"). What it removes is marked `@deprecated` from 4.5.0 and keeps working, unchanged, through 4.x; there are no warnings at run time. Editors strike through each deprecated call, name and field. Moving each one now makes the upgrade a version bump.
 
-**What the editor marks, and what to use instead.** Calls are marked when they pass something 5.0 won't take (an overload is deprecated, not the function), so a call that passes an options object held in a variable isn't marked even if the object holds `width` or `colorSpace`; an image typed as the union `ImageLike`, or as `RawImage` (whose `width` is optional), is marked, since 5.0 needs the size: type the image with its size.
+**What the editor marks, and what to use instead.** Calls are marked when they pass something 5.0 won't take (an overload is deprecated, not the function), so a call that passes an options object held in a variable isn't marked even if the object holds `width` or `colorSpace`; an image typed as the union `ImageLike`, or as `RawImage` (whose `width` is optional), is marked, since 5.0 needs the size: type the image with its size (a wrapper can take `ImageData | (RawImage & { width: number; height: number })`).
 
 | Deprecated | Use instead |
 |---|---|
@@ -19,13 +19,13 @@ Upgrading from an earlier major version, and replacing names deprecated along th
 | `clustering.quantizeToIndices(image, k, options)` | `quantizeToIndicesFrom` below, the same output; or cut `k - 1` and pass `transparent`, as 5.0 will (one colour fewer on opaque images) |
 | `result.palette` of `quantizeToIndices` | `result.entries`, the same bytes. In 5.0 `palette` means the colours without the transparent entry, so an encoder still reading `palette` would lose that entry without an error. Code that rebuilds a result (`{ ...result, palette: ranked }`) sets `entries` too, or the two disagree. |
 | `result.colors` | nothing yet: it is renamed `palette` in 5.0. Move `palette` to `entries` first, then this. |
-| `worker.cluster`, `worker.load`, `ClusteringHandle`, `LoadedClusteringHandle` | nothing in 4.x does the same: 5.0's worker calls take the image and a palette. The nearest now is `worker.buildClustering(image)`, a cut with `clustering.getPalette(k)` (main entry) and `worker.quantize(image, palette)`, which sends the image each time. |
+| `worker.cluster`, `worker.load`, `ClusteringHandle`, `LoadedClusteringHandle` | nothing yet: 4.x has no way to cut in a worker without a handle, so keep them there. 5.0's worker calls take the image and a palette. The nearest without a handle is `worker.buildClustering(image)`, cut on the calling thread with `clustering.getPalette(k)` (main entry needed), then `worker.quantize(image, palette)`, which sends the image each time. |
 | `clustering.chooseFrom(palette, k)` | nothing yet: `chooseFrom(clustering, palette, k)` in 5.0 |
 | `new Palette(length)`, `new Palette()` | `new Palette(bytes)`; `new Palette(new Uint8Array(3 * n))` for zeros |
 | `new Clustering(array)` from a plain array or `Uint8ClampedArray`, `new Clustering(buffer, offset, length)` | `new Clustering(new Uint8Array(...))` |
-| The types `MappingIndexOptions` and `CancelOptions` | `QuantizeIndexOptions` or your own type for the first; `ProgressOptions` for the second |
+| The types `MappingIndexOptions` and `CancelOptions` | `MappingOptions & IndexOptions` (what it names) for the first; `ProgressOptions` for the second |
 
-`clustering.quantizeToIndices(image, k)` counts the transparent entry in `k` only when the image has a pixel below the cutoff, which takes a look at the pixels. This function does the same and gives the same result:
+`clustering.quantizeToIndices(image, k)` counts the transparent entry in `k` only when the image has a pixel below the cutoff, which takes a look at the pixels. This function does the same and gives the same result. Pass `transparent` in the options when you know the cutoff: it then skips reading the clustering's error curve (about 24 ms for a clustering of a million colours):
 
 ```js
 import { quantizeToIndices } from 'agglomerative-clustering';
@@ -34,11 +34,12 @@ import { quantizeToIndices } from 'agglomerative-clustering';
 // (a 2.x clustering records none: pass transparent yourself).
 async function quantizeToIndicesFrom(clustering, image, k, options = {}) {
     const format = image.format ?? 'rgba';                // ImageData and bare arrays are RGBA
+    const data = image.data ?? image;                     // a bare array is its own pixels
     const hasAlpha = format === 'rgba' || format === 'bgra';
     const cutoff = options.transparent ?? (await clustering.getClusteringInfo()).transparent;
     const level = cutoff === true ? 128 : cutoff || 0;
     let below = false;
-    for (let i = 3; hasAlpha && level && !below && i < image.data.length; i += 4) {below = image.data[i] < level;}
+    for (let i = 3; hasAlpha && level && !below && i < data.length; i += 4) {below = data[i] < level;}
     const palette = await clustering.getPalette(below ? Math.max(1, k - 1) : k);
     return quantizeToIndices(image, palette, hasAlpha ? { ...options, transparent: cutoff } : options);
 }
@@ -50,6 +51,7 @@ async function quantizeToIndicesFrom(clustering, image, k, options = {}) {
 - The cuts (`getPalette`, `getSwatches`, `getClusteringInfo`) become synchronous: `await clustering.getPalette(k)` keeps working; `.then` on it doesn't.
 - The error code `'invalid-handle'` goes with the handles: a `switch` over error codes drops that branch.
 - Every `init()` call settles when the module is ready, whichever call started the load.
+- An `IndexedImage` always has `width` and `height`, since every image does.
 - On a page's main thread, calls run in slices by default, so they don't block the page, and sliced calls run one at a time in call order.
 
 ## From 3.x to 4.0

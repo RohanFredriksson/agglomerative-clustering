@@ -81,9 +81,9 @@ export interface SharedInitOptions extends InitOptions {
 /**
  * An image and its clustering, kept in the worker so re-cutting and re-mapping them copies nothing across.
  *
- * @deprecated Removed in 5.0, where worker calls take the image and a palette, with no handles. In 4.x the nearest is
- *     `worker.buildClustering(image)`, a cut with `clustering.getPalette(k)` (main entry), and `worker.quantize(image, palette)`,
- *     which sends the image each time.
+ * @deprecated Removed in 5.0, where worker calls take the image and a palette, with no handles. 4.x has no way to cut in a worker without one, so keep using
+ *     it there; the nearest without a handle is `worker.buildClustering(image)`, cut on the calling thread with `clustering.getPalette(k)` (main
+ *     entry needed), then `worker.quantize(image, palette)`, which sends the image each time.
  */
 export interface ClusteringHandle<Image extends ImageLike = ImageLike> {
     getClustering(): Promise<Clustering>;
@@ -117,7 +117,9 @@ export interface ClusteringHandle<Image extends ImageLike = ImageLike> {
  * There is no `getClustering()`: you passed the clustering in and still have it.
  *
  * @deprecated Removed in 5.0, where cuts of a `Clustering` run in JavaScript on any thread and worker calls take a palette.
- *     In 4.x the nearest is a cut with `clustering.getPalette(k)` (main entry) and `worker.quantize(image, palette)`.
+ *     4.x has no way to cut in a worker without one, so keep using
+ *     it there; the nearest without a handle is `worker.buildClustering(image)`, cut on the calling thread with `clustering.getPalette(k)` (main
+ *     entry needed), then `worker.quantize(image, palette)`, which sends the image each time.
  */
 export interface LoadedClusteringHandle {
     /** The k-colour palette of the clustering. */
@@ -150,17 +152,13 @@ export interface AgglomerativeWorker {
      */
     init(options?: InitOptions): Promise<void>;
     /** The main entry's `buildClustering`, run in this worker. */
-    buildClustering: {
-        (image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
-        /** @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`. */
-        (image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
-    };
+    buildClustering(image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
+    /** @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`. */
+    buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
     /** The main entry's `buildPalette`, run in this worker. */
-    buildPalette: {
-        (image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
-        /** @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`. */
-        (image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
-    };
+    buildPalette(image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
+    /** @deprecated 5.0 takes an image with its size: `{ data, format, width, height }` or an `ImageData`. */
+    buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
     /**
      * The main entry's `buildSwatches`, run in this worker.
      *
@@ -203,16 +201,16 @@ export interface AgglomerativeWorker {
     /**
      * Clusters `image` and keeps it, with its clustering, in the worker.
      *
-     * @deprecated Removed in 5.0 with the handles (see `ClusteringHandle`): use `worker.buildClustering(image)`, cut it with
-     *     `clustering.getPalette(k)` (main entry in 4.x), and pass the image to `worker.quantize(image, palette)`.
+     * @deprecated Removed in 5.0 with the handles (see `ClusteringHandle`), where worker calls take the image and a palette. 4.x
+     *     has no way to cut in a worker without a handle, so keep using it there.
      */
     cluster<Image extends ImageLike>(image: Image, options?: ClusteringOptions): Promise<ClusteringHandle<ImageResult<Image>>>;
     /**
      * Keeps a stored clustering in the worker and gives a handle for cutting it and mapping images with it. The bytes are
      * checked and taken at the call (copied, or moved with `transfer: true`), so you may change the array at once.
      *
-     * @deprecated Removed in 5.0 with the handles (see `LoadedClusteringHandle`): cut the clustering with
-     *     `clustering.getPalette(k)` (main entry in 4.x) and pass the image to `worker.quantize(image, palette)`.
+     * @deprecated Removed in 5.0 with the handles (see `LoadedClusteringHandle`), where a clustering cuts on any thread. 4.x
+     *     has no way to cut in a worker without a handle, so keep using it there.
      */
     load(clustering: Clustering | Uint8Array): Promise<LoadedClusteringHandle>;
     /** Stops the worker. Calls still waiting are rejected, and later calls fail. */

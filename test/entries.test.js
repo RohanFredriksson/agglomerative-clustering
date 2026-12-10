@@ -16,6 +16,7 @@ const sameAsPalette = (result) => {
     expect(result.entries).toBeInstanceOf(ac.Palette);
     expect(result.entries.colorSpace).toBe(result.palette.colorSpace);
     expect(Array.from(result.entries)).toEqual(Array.from(result.palette));
+    expect(result.entries, 'one object, on every entry').toBe(result.palette);
 };
 
 describe('IndexedImage.entries', () => {

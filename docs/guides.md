@@ -304,7 +304,7 @@ async function mapFramesInBatches(frames, palette, batch = 12) {
 <!-- Measured by bench/spikes/recipe-reuse/batch-recipe.mjs; results in bench/spikes/recipe-reuse/results-batch-recipe.txt. -->
 - **How much faster:** on 36-frame clips (480×270 and 160×90; 255 colours, 16 colours, black and white), batches of 12 took 0.36 to 0.78 of the time of one call per frame on film, and 0.12 to 0.29 on clips whose pixels repeat exactly, such as screen recordings and pans. Larger batches are faster still (the whole clip in one call: 0.27 to 0.69 and 0.06 to 0.24).
 - **Why it gives the same indices:** with ordered dithering a pixel's result depends only on its own colour and its position in the 8×8 pattern, counted from the image's top-left pixel, a property that holds through 3.x ([Choosing a dither method](api.md#choosing-a-dither-method)). Padding each frame to a multiple of 8 rows keeps every frame on the same grid; without it, every frame after the first would get a shifted pattern, still valid but no longer the same from frame to frame. Only ordered dithering works this way: error diffusion would carry error from one frame into the next.
-- **Other settings:** change the options in the call (`dither: { method: 'ordered', steps: 8 }`, `colorSpace: 'oklab'`, a `transparent` cutoff), keeping the method ordered.
+- **Other settings:** change the options in the call (`dither: { method: 'ordered', steps: 8 }`, a `transparent` cutoff), keeping the method ordered; to match in OKLab, pass an OKLab `Palette` (`new Palette(bytes, 'oklab')`, or a cut of an OKLab clustering).
 - **The transparent entry comes per batch:** when any frame in a batch has transparent pixels, every frame in it gets the transparent entry, so `palette` and `transparentIndex` are the batch's. A GIF with one global palette uses the longer palette anyway.
 - **Memory:** a batch is copied once here and once more into the library, so 12 frames at 960×540 take about 50 MB. Keep batches to a few dozen frames: the library reloads its WebAssembly module after a call that leaves it above 256 MB.
 - **With workers,** give each worker whole batches: frames mapped in different calls build their recipes again.
@@ -377,7 +377,7 @@ video.requestVideoFrameCallback(onFrame);
 
 ## Workers
 
-Clustering a photo takes about 70 ms, too long to run on a page's main thread while someone drags a slider. The worker entry has the same functions, run in a Web Worker (or a worker thread in Node). A `Clustering`'s methods (`clustering.getPalette(k)`) are the exception: they run on the thread that calls them, so with this entry, re-cut through a handle (below) or the function forms.
+Clustering a photo takes about 70 ms, too long to run on a page's main thread while someone drags a slider. The worker entry has the same functions, run in a Web Worker (or a worker thread in Node). A `Clustering`'s methods (`clustering.getPalette(k)`) are the exception: they run on the thread that calls them, so with this entry, re-cut through a handle (below) or the function forms. Handles are deprecated since 4.5.0 and stay the way to re-cut in a worker until 5.0, whose clustering cuts on any thread ([Preparing for 5.0](migrating.md#preparing-for-50)).
 
 ```js
 import { quantize } from 'agglomerative-clustering/worker';   // same API, one shared worker
@@ -490,7 +490,7 @@ Hardware, craft and print often have a palette you didn't choose. `quantizeToInd
 
 ```js
 const eink = [0,0,0, 255,255,255, 0,255,0, 0,0,255, 255,0,0, 255,255,0, 255,128,0];   // black white green blue red yellow orange
-const { indices } = await quantizeToIndices({ data, format: 'rgba', width }, eink, { dither: true });
+const { indices } = await quantizeToIndices({ data, format: 'rgba', width, height }, eink, { dither: true });
 // indices[i] is the entry of `eink` for pixel i: pack it to 4 bits per pixel for the panel
 ```
 
@@ -500,6 +500,7 @@ const { indices } = await quantizeToIndices({ data, format: 'rgba', width }, ein
 - **Choosing N colours from a fixed set** (the 12 threads that best represent a photo out of 400) is `clustering.chooseFrom(palette, k)`: `palette` is the flat RGB chart and `k` the number of entries to choose. It returns `{ indices, palette }`: `indices` are positions in the chart, ascending (not ranked: the order says nothing about use), and `palette` their colours, ready for `quantizeToIndices(image, palette)`. It always gives exactly `k` entries. It is a good choice, not always the best one.
   - **How it chooses.** It cuts the clustering, snaps each cut colour to its nearest entry, and cuts finer until `k` distinct entries appear; after clustering this takes about a millisecond. On the Kodak photos with large charts that start beat "the N most used threads" by about 3 to 4 dB PSNR at 6 to 12 threads; the gain shrinks as N grows. It then swaps entries in and out while a swap brings the mapped image closer to the photo. That can find an entry that serves several of the image's colours at once, which snapping each cut colour can't. On the 24 Kodak photos with a 584-colour chart, mapped in RGB without dithering, the swaps lowered the mean ΔE2000 of the starting choice from 9.25 to 8.52 at 6 threads and from 7.77 to 7.13 at 12 (better on 19 and 21 of the 24 photos, worse on 4 and 3), and raised PSNR by 0.4 to 0.45 dB<!-- bench/spikes/fixed-subset-oklab/measure.mjs → results.txt -->. The swaps work on 1024 swatches, so their time doesn't grow with the image.
   - **Which space to score in.** `chooseFrom` scores in sRGB values by default, like the library's `colorSpace`, whatever space the clustering was made in. Pass `{ colorSpace: 'oklab' }` for a lower mean ΔE2000, which on the page shows as a closer match in large soft areas such as backgrounds and skin; the gain follows the space the search scores in, not the one you map in. But it can grey out small vivid areas: with 12 of 584 threads it lowered the mean ΔE2000 on the Kodak photos from 7.13 to 6.87, yet the most saturated pixels (8.6% of them) came out further off (10.74 against 9.85) and duller, and on the parrots photo at 16 threads the pink cheek patch and a teal feather turned grey (seen by eye in an exploratory test). From 24 threads that cost was gone, and with a few widely spaced colours OKLab was better throughout: with 4 of 26 pigments, a mean ΔE2000 of 18.7 against 23.3<!-- bench/spikes/fixed-subset-oklab/accents.mjs → results-accents.txt; measure.mjs → results.txt -->. So for embroidery and other small vivid details, keep the default and compare both on your images; for a handful of paints or inks, use `{ colorSpace: 'oklab' }`. The snapping step stays in RGB: only the search's space was measured to matter.
+  - **In 5.0** it becomes a function, `chooseFrom(clustering, palette, k)`; the method is deprecated since 4.5.0 and has no other 4.x form, so keep using it.
   - **Speed:** each pass of the swaps sweeps the swatches once per entry in the chart: 18 ms for 12 of 584 threads and 34 ms for 40, 26 to 48 ms for 12 to 40 of 1000 (medians on the Kodak photos, 86 ms at worst; with `{ colorSpace: 'oklab' }`, 22 to 49 ms and 30 to 64 ms)<!-- bench/spikes/choose-from/speed.mjs → results-speed.txt: clustering.chooseFrom itself -->. A worker's `handle.chooseFrom(palette, k)` and `loaded.chooseFrom(palette, k)` run it in the worker, so the page doesn't wait for it.
   - **A live count under a slider.** The legend and the shopping list count stitches, which maps the image to the chosen entries: that pass, not `chooseFrom`, is the cost of moving a slider. On kodim23 with 584 threads, at 12 megapixels it took about 0.2 s undithered and 0.8 to 1.0 s dithered (12 and 40 entries), against 16 to 22 ms undithered and 67 to 82 ms dithered at 1 megapixel<!-- bench/spikes/choose-from/count-slider.mjs → results-count.txt -->. When the full-size pass is slow for a slider, count on a downscaled copy for the live legend and run the full-size count once, when the person stops (counts on a downscaled copy differ from the full-size ones, more so dithered, so the legend changes when the full-size count runs). In a worker, `handle.quantizeToIndicesWithPalette(choice.palette, options)` on the handle of `worker.cluster(image)` keeps the image in the worker, so a slider move doesn't send it again.
 
@@ -668,7 +669,7 @@ import { quantizeToIndices } from 'agglomerative-clustering';
 
 // Straight bytes from a premultiplied 'rgba' or 'bgra' image, mapped to k colours, in the input's channel order.
 async function toStraight(image, k, options) {
-  const { indices, palette } = await quantizeToIndices(image, k, options);   // indexed output is straight
+  const { indices, entries: palette } = await quantizeToIndices(image, k, options);   // indexed output is straight
   const { data, format } = image;
   const [red, blue] = format === 'bgra' ? [2, 0] : [0, 2];                  // the palette is RGB
   const out = new Uint8ClampedArray(data.length);                           // same layout as the input
@@ -688,7 +689,7 @@ For an RGBA destination (`new ImageData`, a PNG encoder) from either input forma
 
 ```js
 async function toStraightRgba(image, k, options) {
-  const { indices, palette } = await quantizeToIndices(image, k, options);
+  const { indices, entries: palette } = await quantizeToIndices(image, k, options);
   const out = new Uint8ClampedArray(indices.length * 4);                    // always RGBA
   for (let i = 0, o = 0; i < indices.length; i++, o += 4) {
     const s = indices[i] * 3;

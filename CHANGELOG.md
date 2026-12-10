@@ -3,21 +3,21 @@
 ## 4.5.0 (unreleased)
 
 ### Added
-- **`entries` on `quantizeToIndices` results.** The same `Palette` as `palette` (the colours and, after them, the transparent entry), under the name 5.0 gives it: in 5.0 `palette` becomes the colours without the transparent entry (today's `colors`), so an encoder that reads `palette` would lose that entry without an error. Reading `entries` now makes that change a no-op. On every function and method that returns indices, on both entries. Code that compares a whole result with `toEqual` sees one more key, and code that rebuilds a result with `{ ...result, palette }` should set `entries` too (the guides' `rankIndices` does). This is the last addition to 4.x; the rest of 4.x is fixes and speed (PRINCIPLES "Decided for 5.0").
+- **`entries` on `quantizeToIndices` results.** The same `Palette` as `palette` (the colours and, after them, the transparent entry), under the name 5.0 gives it: in 5.0 `palette` becomes the colours without the transparent entry (today's `colors`), so an encoder that reads `palette` would lose that entry without an error. Reading `entries` now makes that change a no-op. On every function and method that returns indices, on both entries. Through a worker, `entries` and `palette` are one object too. Code that compares a whole result with `toEqual` sees one more key, code that rebuilds a result with `{ ...result, palette }` should set `entries` too (the guides' `rankIndices` does), and a value typed `IndexedImage` that you build yourself needs `entries` to compile. This is the last addition to 4.x; the rest of 4.x is fixes and speed (PRINCIPLES "Decided for 5.0").
 
 ### Deprecated
 Everything below keeps working, unchanged and without a warning, through 4.x, and is removed or changed in 5.0. It is marked `@deprecated` in the types, so editors strike it through, and in the API reference; [Preparing for 5.0](docs/migrating.md#preparing-for-50) says what to use instead of each. Overloads carry the marks, so a call is struck through when it passes something 5.0 won't take, not because of the function it calls.
 - **`buildSwatches`**: use `(await buildClustering(image, options)).getSwatches(k)`, the same swatches. On the worker entry alone, keep it until 5.0.
 - **`clustering.quantize(image, k)` and `clustering.quantizeToIndices(image, k)`**: cut with `clustering.getPalette(k)` and map with `quantize(image, palette)`; the migration notes have a function that gives `clustering.quantizeToIndices`'s result exactly, transparent entry included.
 - **`clustering.chooseFrom`**: 5.0 makes it a function, `chooseFrom(clustering, palette, k)`. Nothing replaces it in 4.x.
-- **`worker.cluster`, `worker.load`, `ClusteringHandle` and `LoadedClusteringHandle`**: 5.0's worker calls take the image and a palette, with no handles. They remain the only way in 4.x to cut a clustering in a worker.
+- **`worker.cluster`, `worker.load`, `ClusteringHandle` and `LoadedClusteringHandle`**: 5.0's worker calls take the image and a palette, with no handles. 4.x has no way to cut a clustering in a worker without them, so keep them there.
 - **The `width` option, and `colorSpace` on a call with a palette**: put `width` and `height` on the image, and give a palette its space with `new Palette(bytes, 'oklab')`. With a count, `colorSpace` stays.
 - **A bare `Uint8Array` as an image, and an image object without `width` and `height`**: 5.0 needs the size. In TypeScript, an image typed as `ImageLike` or `RawImage` is marked too; type it with its size.
 - **An indexed result's `palette` and `colors`**: read `entries` for the first; `colors` is renamed `palette` in 5.0.
 - **`new Palette(length)`, `new Palette()`, and `new Clustering` from anything but a `Uint8Array`.**
 - **The types `MappingIndexOptions` and `CancelOptions`.**
 
-The README, guides and API reference use the forms 5.0 keeps, except where only a deprecated form does the job in 4.x (handles, `chooseFrom`). Code that implements `AgglomerativeWorker` itself (a mock, say) must match the new overloads of `buildClustering`, `buildPalette`, `quantize` and `quantizeToIndices`; delegate to `createWorker()` or type it as `Pick<AgglomerativeWorker, …>`.
+The README, guides and API reference use the forms 5.0 keeps, except where only a deprecated form does the job in 4.x (handles, `chooseFrom`). Code that implements `AgglomerativeWorker` itself (a mock, say) must match the new overloads of `buildClustering`, `buildPalette`, `quantize` and `quantizeToIndices` (`quantize` and `quantizeToIndices` were already properties with call signatures, so a narrower parameter type there never compiled); delegate to `createWorker()` or type it as `Pick<AgglomerativeWorker, …>`.
 
 ## 4.4.0
 

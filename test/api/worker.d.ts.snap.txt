@@ -50,14 +50,10 @@ export interface LoadedClusteringHandle {
 }
 export interface AgglomerativeWorker {
     init(options?: InitOptions): Promise<void>;
-    buildClustering: {
-        (image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
-        (image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
-    };
-    buildPalette: {
-        (image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
-        (image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
-    };
+    buildClustering(image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
+    buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
+    buildPalette(image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
+    buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
     buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Swatches>;
     quantize: {
         <Image extends SizedImage>(image: Image, k: number, options?: CountOptions): Promise<ImageResult<Image>>;

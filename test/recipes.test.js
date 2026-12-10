@@ -1065,7 +1065,7 @@ describe('the worker script as a data: URL (the esbuild plugin)', () => {
 // docs/guides.md, "Straight pixels from a premultiplied source": the guides' function, as written there.
 describe('straight output from a premultiplied source', () => {
     async function toStraight(image, k, options) {
-      const { indices, palette } = await quantizeToIndices(image, k, options);   // indexed output is straight
+      const { indices, entries: palette } = await quantizeToIndices(image, k, options);   // indexed output is straight
       const { data, format } = image;
       const [red, blue] = format === 'bgra' ? [2, 0] : [0, 2];                  // the palette is RGB
       const out = new Uint8ClampedArray(data.length);                           // same layout as the input
@@ -1134,7 +1134,7 @@ describe('straight output from a premultiplied source', () => {
 
     // "For an RGBA destination": the guides' variant, as written there.
     async function toStraightRgba(image, k, options) {
-      const { indices, palette } = await quantizeToIndices(image, k, options);
+      const { indices, entries: palette } = await quantizeToIndices(image, k, options);
       const out = new Uint8ClampedArray(indices.length * 4);                    // always RGBA
       for (let i = 0, o = 0; i < indices.length; i++, o += 4) {
         const s = indices[i] * 3;
@@ -1227,6 +1227,7 @@ describe('recipes in the migration notes', () => {
             { data: rgb, format: 'rgb', width, height },
             { data: bgra, format: 'bgra', width, height },
             new ImageData(new Uint8ClampedArray(data), width, height),
+            new Uint8Array(data),                                                 // bare: deprecated, still RGBA
         ];
         let compared = 0;
         for (const clusteringOptions of [{}, { transparent: true }, { transparent: 200 }]) {
@@ -1236,8 +1237,9 @@ describe('recipes in the migration notes', () => {
                     for (const options of [undefined, { dither: true }, { transparent: false }, { transparent: 64, dither: 'ordered' }]) {
                         const noAlpha = picture.format === 'rgb';
                         if (noAlpha && options?.transparent) {continue;}             // an error either way
+                        if (ArrayBuffer.isView(picture) && options?.dither) {continue;}   // a bare array has no width to dither with
                         const expected = await clustering.quantizeToIndices(picture, k, options);
-                        expect(await quantizeToIndicesFrom(clustering, picture, k, options), `${picture.format ?? 'ImageData'} k=${k} ${JSON.stringify(clusteringOptions)} ${JSON.stringify(options)}`).toEqual(expected);
+                        expect(await quantizeToIndicesFrom(clustering, picture, k, options), `${picture.format ?? (ArrayBuffer.isView(picture) ? 'bare' : 'ImageData')} k=${k} ${JSON.stringify(clusteringOptions)} ${JSON.stringify(options)}`).toEqual(expected);
                         compared++;
                     }
                 }
