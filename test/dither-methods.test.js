@@ -1,6 +1,6 @@
 // The dither methods beyond Floyd-Steinberg: Atkinson diffusion and ordered (pattern) dithering.
 import { describe, it, expect } from 'vitest';
-import { quantize, quantizeWithPalette, quantizeToIndicesWithPalette } from '../dist/index.mjs';
+import { quantize, quantizeToIndices } from '../dist/index.mjs';
 
 // A smooth 64x64 RGBA gradient with many distinct colours.
 const size = 64;
@@ -10,23 +10,23 @@ for (let y = 0; y < size; y++) {
         gradientData.set([Math.round(x / (size - 1) * 255), Math.round(y / (size - 1) * 255), 96 + ((x * 7 + y * 3) % 64), 255], 4 * (y * size + x));
     }
 }
-const gradient = { data: gradientData, format: 'rgba', width: size };
+const gradient = { data: gradientData, format: 'rgba', width: size, height: size };
 const eink = [0, 0, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 255, 128, 0];
 const flat = (rgb, width = 64, height = width) => {
     const data = new Uint8Array(width * height * 4);
     for (let i = 0; i < width * height; i++) {data.set([...rgb, 255], 4 * i);}
-    return { data, format: 'rgba', width };
+    return { data, format: 'rgba', width, height };
 };
-const toRgb = ({ data, width }) => {
+const toRgb = ({ data, width, height }) => {
     const rgb = new Uint8Array(data.length / 4 * 3);
     for (let i = 0; i < data.length / 4; i++) {rgb.set(data.subarray(4 * i, 4 * i + 3), 3 * i);}
-    return { data: rgb, format: 'rgb', width };
+    return { data: rgb, format: 'rgb', width, height };
 };
 // A small RGBA image of the given size, with varied colours.
 const tiny = (width, height) => {
     const data = new Uint8Array(width * height * 4);
     for (let i = 0; i < width * height; i++) {data.set([(i * 97) % 256, (i * 57 + 40) % 256, (i * 31 + 90) % 256, 255], 4 * i);}
-    return { data, format: 'rgba', width };
+    return { data, format: 'rgba', width, height };
 };
 
 // The checks every method must pass on unusual inputs.
@@ -34,21 +34,21 @@ const edgeCases = (method) => {
 
     it('handles tiny images', async () => {
         for (const [w, h] of [[1, 1], [3, 1], [1, 5]]) {
-            const { indices, palette } = await quantizeToIndicesWithPalette(tiny(w, h), eink, { dither: method });
+            const { indices, palette } = await quantizeToIndices(tiny(w, h), eink, { dither: method });
             expect(indices.length).toBe(w * h);
-            for (const index of indices) {expect(index).toBeLessThan(palette.length / 3);}
+            for (const index of indices) {expect(index).toBeLessThan(palette.size);}
         }
     });
 
     it('gives the same output for RGB and opaque RGBA', async () => {
-        const rgba = await quantizeWithPalette(gradient, eink, { dither: method });
-        const rgb = await quantizeWithPalette(toRgb(gradient), eink, { dither: method });
+        const rgba = await quantize(gradient, eink, { dither: method });
+        const rgb = await quantize(toRgb(gradient), eink, { dither: method });
         expect(toRgb(rgba).data).toEqual(rgb.data);
     });
 
     it('at strength 0 equals no dithering', async () => {
-        const off = await quantizeWithPalette(gradient, eink);
-        expect((await quantizeWithPalette(gradient, eink, { dither: { method, strength: 0 } })).data).toEqual(off.data);
+        const off = await quantize(gradient, eink);
+        expect((await quantize(gradient, eink, { dither: { method, strength: 0 } })).data).toEqual(off.data);
     });
 
 };
@@ -62,7 +62,7 @@ describe('atkinson', () => {
     });
 
     it('mixes an unreachable colour from the e-ink inks', async () => {
-        const { indices } = await quantizeToIndicesWithPalette(flat([0, 255, 255]), eink, { dither: 'atkinson' });
+        const { indices } = await quantizeToIndices(flat([0, 255, 255]), eink, { dither: 'atkinson' });
         const shares = new Array(7).fill(0);
         for (const index of indices) {shares[index] += 1 / indices.length;}
         const mean = [0, 1, 2].map((c) => shares.reduce((sum, share, i) => sum + share * eink[3 * i + c], 0));
@@ -78,8 +78,8 @@ describe('atkinson', () => {
         const right = new Uint8Array(half * size * 4);
         for (let y = 0; y < size; y++) {right.set(gradientData.subarray(4 * (y * size + half), 4 * (y * size + size)), 4 * y * half);}
         const options = { dither: 'atkinson', transparent: true };
-        const a = await quantizeToIndicesWithPalette({ data: whole, format: 'rgba', width: size }, eink, options);
-        const b = await quantizeToIndicesWithPalette({ data: right, format: 'rgba', width: half }, eink, options);
+        const a = await quantizeToIndices({ data: whole, format: 'rgba', width: size, height: size }, eink, options);
+        const b = await quantizeToIndices({ data: right, format: 'rgba', width: half, height: size }, eink, options);
         for (let y = 0; y < size; y++) {
             for (let x = 0; x < half; x++) {expect(a.indices[y * size + half + x]).toBe(b.indices[y * half + x]);}
         }
@@ -97,8 +97,8 @@ describe('ordered', () => {
         const inBlock = (x, y) => x >= 24 && x < 40 && y >= 24 && y < 40;
         for (let y = 24; y < 40; y++) {for (let x = 24; x < 40; x++) {changed.set([255, 0, 0, 255], 4 * (y * size + x));}}
         const outsideDiffers = async (dither) => {
-            const a = (await quantizeWithPalette(gradient, palette, { dither })).data;
-            const b = (await quantizeWithPalette({ data: changed, format: 'rgba', width: size }, palette, { dither })).data;
+            const a = (await quantize(gradient, palette, { dither })).data;
+            const b = (await quantize({ data: changed, format: 'rgba', width: size, height: size }, palette, { dither })).data;
             for (let y = 0; y < size; y++) {
                 for (let x = 0; x < size; x++) {
                     const o = 4 * (y * size + x);
@@ -114,7 +114,7 @@ describe('ordered', () => {
 
     it('repeats every 8 pixels on a flat colour', async () => {
         // A dark grey: about 27% white. (Error diffusion makes a mid-grey a checkerboard, which also repeats.)
-        const { indices } = await quantizeToIndicesWithPalette(flat([70, 70, 70], 32), [0, 0, 0, 255, 255, 255], { dither: 'ordered' });
+        const { indices } = await quantizeToIndices(flat([70, 70, 70], 32), [0, 0, 0, 255, 255, 255], { dither: 'ordered' });
         for (let y = 0; y < 32; y++) {
             for (let x = 0; x < 32; x++) {expect(indices[y * 32 + x]).toBe(indices[(y % 8) * 32 + (x % 8)]);}
         }
@@ -124,7 +124,7 @@ describe('ordered', () => {
     });
 
     it('defaults to 64 steps for two colours and 16 for more', async () => {
-        const run = (palette, dither) => quantizeWithPalette(gradient, palette, { dither }).then((result) => result.data);
+        const run = (palette, dither) => quantize(gradient, palette, { dither }).then((result) => result.data);
         const two = [0, 0, 0, 255, 255, 255];
         expect(await run(two, 'ordered')).toEqual(await run(two, { method: 'ordered', steps: 64 }));
         expect(await run(two, 'ordered')).not.toEqual(await run(two, { method: 'ordered', steps: 16 }));
@@ -139,7 +139,7 @@ describe('ordered', () => {
         const ramp = new Uint8Array(256 * 8 * 4);
         for (let y = 0; y < 8; y++) {for (let x = 0; x < 256; x++) {ramp.set([x, x, x, 255], 4 * (y * 256 + x));}}
         for (const steps of [4, 16, 64]) {
-            const { indices } = await quantizeToIndicesWithPalette({ data: ramp, format: 'rgba', width: 256 }, [0, 0, 0, 255, 255, 255], { dither: { method: 'ordered', steps } });
+            const { indices } = await quantizeToIndices({ data: ramp, format: 'rgba', width: 256, height: ramp.length / 1024 }, [0, 0, 0, 255, 255, 255], { dither: { method: 'ordered', steps } });
             const shades = new Set();
             for (let tile = 0; tile < 32; tile++) {
                 let white = 0;
@@ -154,9 +154,9 @@ describe('ordered', () => {
         // The share of pixels that differ from undithered, at a strength, against at full strength: Floyd-Steinberg's is
         // about 0.06, 0.3 and 0.6 at 0.05, 0.25 and 0.5, and ordered dithering should track it for every step count.
         const share = async (palette, dither, strength) => {
-            const none = (await quantizeWithPalette(gradient, palette)).data;
+            const none = (await quantize(gradient, palette)).data;
             const changed = async (s) => {
-                const out = (await quantizeWithPalette(gradient, palette, { dither: { ...dither, strength: s } })).data;
+                const out = (await quantize(gradient, palette, { dither: { ...dither, strength: s } })).data;
                 let n = 0;
                 for (let i = 0; i < none.length; i += 4) {if (none[i] !== out[i] || none[i + 1] !== out[i + 1] || none[i + 2] !== out[i + 2]) {n++;}}
                 return n;
@@ -175,22 +175,22 @@ describe('ordered', () => {
     it('does not depend on palette order', async () => {
         const reversed = [];
         for (let i = eink.length - 3; i >= 0; i -= 3) {reversed.push(...eink.slice(i, i + 3));}
-        const a = await quantizeWithPalette(gradient, eink, { dither: 'ordered' });
-        const b = await quantizeWithPalette(gradient, reversed, { dither: 'ordered' });
+        const a = await quantize(gradient, eink, { dither: 'ordered' });
+        const b = await quantize(gradient, reversed, { dither: 'ordered' });
         expect(a.data).toEqual(b.data);
     });
 
     it('gives transparent pixels the transparent entry', async () => {
         const image = tiny(4, 4);
         image.data[3] = 0;
-        const { indices, transparentIndex } = await quantizeToIndicesWithPalette(image, eink, { dither: 'ordered', transparent: true });
+        const { indices, transparentIndex } = await quantizeToIndices(image, eink, { dither: 'ordered', transparent: true });
         expect(indices[0]).toBe(transparentIndex);
     });
 
     it('handles one-colour and duplicated palettes', async () => {
-        const one = await quantizeToIndicesWithPalette(gradient, [9, 9, 9], { dither: 'ordered' });
+        const one = await quantizeToIndices(gradient, [9, 9, 9], { dither: 'ordered' });
         expect(one.indices.every((index) => index === 0)).toBe(true);
-        const repeated = await quantizeToIndicesWithPalette(gradient, [0, 0, 0, 255, 255, 255, 0, 0, 0], { dither: 'ordered' });
+        const repeated = await quantizeToIndices(gradient, [0, 0, 0, 255, 255, 255, 0, 0, 0], { dither: 'ordered' });
         expect(repeated.indices.includes(2)).toBe(false);
     });
 
@@ -200,11 +200,11 @@ describe('ordered', () => {
         const palette = Array.from({ length: 2000 * 3 }, random);
         const reversed = [];
         for (let i = palette.length - 3; i >= 0; i -= 3) {reversed.push(...palette.slice(i, i + 3));}
-        const a = await quantizeWithPalette(gradient, palette, { dither: 'ordered' });
+        const a = await quantize(gradient, palette, { dither: 'ordered' });
         const colours = new Set();
         for (let i = 0; i < palette.length; i += 3) {colours.add((palette[i] << 16) | (palette[i + 1] << 8) | palette[i + 2]);}
         for (let i = 0; i < a.data.length; i += 4) {expect(colours.has((a.data[i] << 16) | (a.data[i + 1] << 8) | a.data[i + 2])).toBe(true);}
-        expect((await quantizeWithPalette(gradient, reversed, { dither: 'ordered' })).data).toEqual(a.data);
+        expect((await quantize(gradient, reversed, { dither: 'ordered' })).data).toEqual(a.data);
     });
 
     it('matches a reference implementation of the recipes', async () => {
@@ -248,7 +248,7 @@ describe('ordered', () => {
         const palettes = { eink, sixteen: Array.from({ length: 48 }, random), sixtyFour: Array.from({ length: 192 }, random), ninetySix: Array.from({ length: 288 }, random), hundred: Array.from({ length: 300 }, random) };
         for (const [name, palette] of Object.entries(palettes)) {
             for (const steps of [4, 16]) {
-                const result = await quantizeWithPalette(gradient, palette, { dither: { method: 'ordered', steps } });
+                const result = await quantize(gradient, palette, { dither: { method: 'ordered', steps } });
                 expect(result.data, `${name}, steps ${steps}`).toEqual(reference(gradientData, size, palette, steps));
             }
         }
