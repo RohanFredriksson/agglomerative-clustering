@@ -149,7 +149,11 @@ export interface ClusteringInfo {
     explained: Float64Array;
 }
 export function quantize<I extends ImageLike>(image: I, k: number, options?: QuantizeOptions): Promise<ImageResult<I>>;
+export function quantize<I extends ImageLike>(image: I, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
+export function quantize<I extends ImageLike>(image: I, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
 export function quantizeWithPalette<I extends ImageLike>(image: I, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
 export function quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+export function quantizeToIndices(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
 export function quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
 export {};

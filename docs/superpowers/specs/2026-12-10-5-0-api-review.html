@@ -250,7 +250,7 @@ await quantizeToIndices(next, r.palette);</code></pre></div>
   <tbody>
     <tr><td><code>buildSwatches</code></td><td>Yes: <code>(await buildClustering(image)).getSwatches(k)</code></td><td>"Use buildClustering, then getSwatches(k)."</td></tr>
     <tr><td><code>worker.cluster</code>, both handle types, <code>release</code></td><td>Partly: <code>worker.buildClustering</code> plus <code>worker.quantizeWithPalette</code> works today, at the re-send cost above</td><td>"Use worker.buildClustering and pass the image to each call."</td></tr>
-    <tr><td><code>quantizeWithPalette</code>, <code>quantizeToIndicesWithPalette</code></td><td>No: <code>quantize(image, palette)</code> doesn't exist in 4.x</td><td>Only "becomes quantize(image, palette) in 5.0", which can't be acted on yet</td></tr>
+    <tr><td><code>quantizeWithPalette</code>, <code>quantizeToIndicesWithPalette</code></td><td>Yes, from 4.4.0: <code>quantize(image, palette)</code> was added for this (decided 2026-12-10)</td><td>"Use quantize(image, palette); removed in 5.0."</td></tr>
     <tr><td>Bare <code>Uint8Array</code> images, the <code>width</code> option</td><td>Yes: <code>{ data, format: 'rgba', width, height }</code> works today</td><td>"Pass { data, format, width, height }."</td></tr>
     <tr><td><code>colorSpace</code> on mapping</td><td>Yes: <code>new Palette(bytes, space)</code></td><td>"Give the palette its colour space."</td></tr>
     <tr><td>The <code>Clustering</code> methods, tagged-array palettes (if B)</td><td>No</td><td>Nothing useful. The change is the class itself, so this goes in the migration notes, not a tag.</td></tr>

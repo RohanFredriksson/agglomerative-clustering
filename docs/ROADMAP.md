@@ -152,7 +152,7 @@ A 5.0 redesign of the API's structure is being worked out (2026-12-08 to 2026-12
 - **`quantize` merges with `quantizeWithPalette`**, and `quantizeToIndices` with `quantizeToIndicesWithPalette`: `quantize(image, number | palette, options?)`. This reverses the 4.0 name table's "`…WithPalette` stays" (PRINCIPLES "Settled decisions").
 - **`buildSwatches` is removed**: `buildClustering` and then a swatches cut.
 - **The transparent entry:** a number counts it, as in 4.x; a palette is used as given, with the entry added after it (4.x's `…WithPalette` behaviour). Nothing records a cutoff on a palette; a stored clustering's cutoff is read from its info. A GIF from a stored clustering cuts 255.
-- **Deprecated in 4.x, removed in 5.0** (stability.md), with no new API in 4.x. Names whose replacement already works in 4.x get `@deprecated` pointing to it; those whose replacement exists only in 5.0 can only point there (the API review's table "What 4.x can deprecate").
+- **Deprecated in 4.x, removed in 5.0** (stability.md), with no new API in 4.x except the one below (a palette in `quantize`). Names whose replacement already works in 4.x get `@deprecated` pointing to it; those whose replacement exists only in 5.0 can only point there (the API review's table "What 4.x can deprecate").
 - **The JavaScript cut is checked** before 5.0 relies on it: it matches the WebAssembly cut on kodim14 at very large k, on every bit flip of the v3 fixture and on the v2 fixture (`bench/spikes/api-5/results-checks.txt`). A differential test against the C++ cut goes into the test suite with it.
 
 Also decided (the API review's four fixes, by the maintainer on 2026-12-10):
@@ -162,7 +162,7 @@ Also decided (the API review's four fixes, by the maintainer on 2026-12-10):
 - **`IndexedImage` has `entries`** (every colour an encoder writes, the transparent entry included) **and `palette`** (a `Palette`, for mapping again).
 - **Every `init` call settles when the module is ready**, whichever call started the load.
 
-Open: whether a 4.x minor lets `quantize` and `quantizeToIndices` take a palette, so the `…WithPalette` deprecation points at a call that works in 4.x (the only removal without a 4.x replacement).
+**4.x replacement for `…WithPalette` (decided by the maintainer on 2026-12-10, the one exception to "no new API in 4.x"):** 4.4.0 lets `quantize` and `quantizeToIndices` take a palette where `k` goes and deprecates the `…WithPalette` functions (spec `docs/superpowers/specs/2026-12-10-4-x-quantize-palette.md`). With a palette, `precision`, `alpha` and (for `quantize`) `transparent` are `invalid-argument` errors in 4.4.0; 5.0 keeps those errors, and drops `colorSpace` from the palette form too (the palette says where it matches), so code that names it there changes at the upgrade. The handles' methods and `Clustering.quantize(image, k)` get no 4.x equivalent: handles go in 5.0 as a whole, deprecated once a 4.x release has a replacement for them (the 5.0 engine calls on a worker taking a stored clustering), or else noted as removed in 5.0 in the 4.x docs.
 
 ## Engineering, alongside the releases
 

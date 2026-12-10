@@ -1,7 +1,7 @@
 import createWasmModule from './clustering.js';
 import {choose} from './choose.js';
 import {
-    parseDither, checkK, parseOptions, alphaModeCodes, clusterOptions, quantizeOptions, mapOptions, quantizeIndexOptions, mapIndexOptions,
+    parseDither, checkK, isPaletteArgument, parseOptions, alphaModeCodes, clusterOptions, quantizeOptions, mapOptions, quantizeIndexOptions, mapIndexOptions,
     version, fail, colorSpaceCodes, colorSpaces, colorSpaceName, isUint8Array, isUint8ClampedArray, isArrayBufferLike, isOptionsObject, snapshot, isPalette, isClustering, markPalette, markClustering, setEngine, imageHint,
     latestVersion, imageFormats, channels, hasAlpha, formatNames, detachedError, describe, readHeader, checkPalette, isDetached, imageDataLike, isImageData, checkImageDataPixels, maxBytes, sizeText, tooLarge, sniffImageFormat, bareImageError, checkImageBody, imageCopy, checkSize, checkPixelArray, checkNotEmpty, checkChoice,
 } from './shared.js';
@@ -311,7 +311,7 @@ const retireIfLarge = (instance) => {
 const outOfMemory = (bytes, precision) => {
     const large = bytes >= 2 ** 28;
     const tries = [];
-    if (large) {tries.push(precision === undefined ? `map the image in strips of whole rows, each an image object with its own \`height\` (its pixels alone are ${sizeText(bytes)})` : `scale the image down for the palette (its pixels alone are ${sizeText(bytes)}; averaged down to about 4 megapixels or more, it gives nearly the same palette) and map the full image in strips with \`quantizeWithPalette\``);}
+    if (large) {tries.push(precision === undefined ? `map the image in strips of whole rows, each an image object with its own \`height\` (its pixels alone are ${sizeText(bytes)})` : `scale the image down for the palette (its pixels alone are ${sizeText(bytes)}; averaged down to about 4 megapixels or more, it gives nearly the same palette) and map the full image in strips with \`quantize(image, palette)\``);}
     if (precision > 6 && bytes < 1.5 * 2 ** 30) {tries.push('try `precision: 6`, which bounds the memory an image with very many colours needs while its pixels leave room');}
     if (!large) {tries.push('use a smaller image');}
     const text = tries.join(', or ');
@@ -759,10 +759,11 @@ const readInfo = async (name, clustering, extra) => {
 
 export const quantize = async (image, k, options) => {
 
+    if (isPaletteArgument(k)) {return quantizeWithPalette(image, k, options);}
     image = imageCopy(image);
     const wrap = getWrapper(image);
     image = load(image);
-    k = checkK(k);
+    k = checkK(k, true);
     const o = parseOptions(options, quantizeOptions, image);
     const wasm = Module || await acquire();
 
@@ -831,10 +832,11 @@ export const quantizeWithPalette = async (image, palette, options) => {
 
 export const quantizeToIndices = async (image, k, options) => {
 
+    if (isPaletteArgument(k)) {return quantizeToIndicesWithPalette(image, k, options);}
     image = imageCopy(image);
     const original = image;
     image = load(image);
-    k = checkK(k);
+    k = checkK(k, true);
     const o = parseOptions(options, quantizeIndexOptions, image);
     const wasm = Module || await acquire();
 

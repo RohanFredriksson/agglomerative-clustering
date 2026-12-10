@@ -45,9 +45,17 @@ export interface AgglomerativeWorker {
     buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
     buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
     buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Swatches>;
-    quantize<Image extends ImageLike>(image: Image, k: number, options?: QuantizeOptions): Promise<ImageResult<Image>>;
+    quantize: {
+        <Image extends ImageLike>(image: Image, k: number, options?: QuantizeOptions): Promise<ImageResult<Image>>;
+        <Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
+        <Image extends ImageLike>(image: Image, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
+    };
     quantizeWithPalette<Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
-    quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+    quantizeToIndices: {
+        (image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+        (image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+        (image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+    };
     quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
     cluster<Image extends ImageLike>(image: Image, options?: ClusteringOptions): Promise<ClusteringHandle<ImageResult<Image>>>;
     load(clustering: Clustering | Uint8Array): Promise<LoadedClusteringHandle>;

@@ -66,3 +66,17 @@ loadedHandle.getClustering();
 // @ts-expect-error getInfo was renamed
 declare const h: ClusteringHandle; h.getInfo();
 void main;
+
+// The palette forms of quantize and quantizeToIndices (4.4.0), on a worker and in the shared worker.
+async function paletteForms(worker: AgglomerativeWorker, palette: Palette, choice: number | Palette) {
+    const mapped: ImageData = await worker.quantize(imageData, palette, { dither: true });
+    const shared: Uint8Array = await quantize(bytes, palette);
+    const indexed = await quantizeToIndices(imageData, choice, { transparent: true });
+    const fromWorker = await worker.quantizeToIndices(imageData, palette);
+    void mapped; void shared; void indexed; void fromWorker;
+    // @ts-expect-error nothing is clustered with a palette
+    await worker.quantize(imageData, palette, { precision: 6 });
+    // @ts-expect-error nothing is clustered with a palette
+    await quantizeToIndices(imageData, palette, { alpha: 'weight' });
+}
+void paletteForms;

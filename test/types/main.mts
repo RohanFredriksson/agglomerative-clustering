@@ -154,3 +154,25 @@ declare const mine: Mine;
 mine.getPalette(4);
 void methods;
 void main;
+
+// quantize and quantizeToIndices take a palette where k goes (4.4.0), with the mapping options only.
+async function paletteForms(palette: Palette, choice: number | Palette) {
+    const mapped: ImageData = await quantize(imageData, palette, { dither: 'ordered', colorSpace: 'oklab', width: 4 });
+    const mappedBytes: Uint8Array = await quantize(bytes, [0, 0, 0, 255, 255, 255]);
+    const indexed: IndexedImage = await quantizeToIndices(raw, palette, { transparent: true });
+    // a value typed as either form compiles, with the options both forms take
+    const either: ImageData = await quantize(imageData, choice, { dither: true });
+    const eitherIndexed: IndexedImage = await quantizeToIndices(imageData, choice, { transparent: 128 });
+    void mapped; void mappedBytes; void indexed; void either; void eitherIndexed;
+    // @ts-expect-error nothing is clustered with a palette, so precision is not an option
+    await quantize(imageData, palette, { precision: 6 });
+    // @ts-expect-error nor is transparent, which only leaves pixels out of clustering in quantize
+    await quantize(imageData, palette, { transparent: true });
+    // @ts-expect-error nor alpha
+    await quantizeToIndices(imageData, palette, { alpha: 'ignore' });
+    // @ts-expect-error a clustering is not a palette
+    await quantize(imageData, await buildClustering(imageData));
+    // @ts-expect-error clustering options need a number of colours
+    await quantize(imageData, choice, { precision: 6 });
+}
+void paletteForms;

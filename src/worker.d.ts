@@ -134,9 +134,29 @@ export interface AgglomerativeWorker {
     buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
     /** The main entry's `buildSwatches`, run in this worker. */
     buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Swatches>;
-    quantize<Image extends ImageLike>(image: Image, k: number, options?: QuantizeOptions): Promise<ImageResult<Image>>;
+    /** The main entry's `quantize`, run in this worker: with a number of colours, a palette (since 4.4.0), or either. */
+    quantize: {
+        <Image extends ImageLike>(image: Image, k: number, options?: QuantizeOptions): Promise<ImageResult<Image>>;
+        <Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
+        <Image extends ImageLike>(image: Image, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
+    };
+    /**
+     * The main entry's `quantizeWithPalette`, run in this worker.
+     *
+     * @deprecated Use `quantize(image, palette, options)` (since 4.4.0); removed in 5.0.
+     */
     quantizeWithPalette<Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
-    quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+    /** The main entry's `quantizeToIndices`, run in this worker: with a number of colours, a palette (since 4.4.0), or either. */
+    quantizeToIndices: {
+        (image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+        (image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+        (image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+    };
+    /**
+     * The main entry's `quantizeToIndicesWithPalette`, run in this worker.
+     *
+     * @deprecated Use `quantizeToIndices(image, palette, options)` (since 4.4.0); removed in 5.0.
+     */
     quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
     /** Clusters `image` and keeps it, with its clustering, in the worker. */
     cluster<Image extends ImageLike>(image: Image, options?: ClusteringOptions): Promise<ClusteringHandle<ImageResult<Image>>>;
@@ -177,9 +197,17 @@ export const buildPalette: AgglomerativeWorker['buildPalette'];
 export const buildSwatches: AgglomerativeWorker['buildSwatches'];
 /** The main entry's `quantize`, run in the shared worker (see `createWorker` for a worker of your own). */
 export const quantize: AgglomerativeWorker['quantize'];
-/** The main entry's `quantizeWithPalette`, run in the shared worker (see `createWorker` for a worker of your own). */
+/**
+ * The main entry's `quantizeWithPalette`, run in the shared worker (see `createWorker` for a worker of your own).
+ *
+ * @deprecated Use `quantize(image, palette, options)` (since 4.4.0); removed in 5.0.
+ */
 export const quantizeWithPalette: AgglomerativeWorker['quantizeWithPalette'];
 /** The main entry's `quantizeToIndices`, run in the shared worker (see `createWorker` for a worker of your own). */
 export const quantizeToIndices: AgglomerativeWorker['quantizeToIndices'];
-/** The main entry's `quantizeToIndicesWithPalette`, run in the shared worker (see `createWorker` for a worker of your own). */
+/**
+ * The main entry's `quantizeToIndicesWithPalette`, run in the shared worker (see `createWorker` for a worker of your own).
+ *
+ * @deprecated Use `quantizeToIndices(image, palette, options)` (since 4.4.0); removed in 5.0.
+ */
 export const quantizeToIndicesWithPalette: AgglomerativeWorker['quantizeToIndicesWithPalette'];

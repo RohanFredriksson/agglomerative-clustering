@@ -775,17 +775,23 @@ export const alphaModeCodes = {'ignore': 0, 'weight': 1};
 
 // Returns k, validated. Any k above the number of colours means all of them, so it is capped at the largest value
 // the WASM side holds (a larger one would overflow its int).
-export const checkK = (k) => {
+// `orPalette` is for quantize and quantizeToIndices, which also take a palette there (isPaletteArgument).
+export const checkK = (k, orPalette) => {
 
     if (typeof k !== 'number' || !Number.isInteger(k) || k <= 0) {
         // A string is the usual slip (an input's `value`), so it gets its own fix.
         const got = typeof k === 'string' ? ` Got the string ${JSON.stringify(k.length > 20 ? `${k.slice(0, 20)}…` : k)}: convert it first, e.g. Number(input.value).`
             : typeof k === 'number' ? ` Got ${k}.` : ` Got ${k === null ? 'null' : typeof k}.`;
-        throw fail('invalid-argument', `Invalid k: must be a whole number of colours, 1 or more.${got}`, 'k');
+        const what = orPalette && typeof k !== 'number' ? 'a whole number of colours, 1 or more, or a palette (a Uint8Array of RGB bytes)' : 'a whole number of colours, 1 or more';
+        throw fail('invalid-argument', `Invalid k: must be ${what}.${got}`, 'k');
     }
     return Math.min(k, 0x7FFFFFFF);
 
 }
+
+// quantize and quantizeToIndices take a number of colours or a palette in the same place: the palette forms are read and
+// checked exactly as quantizeWithPalette reads them (checkPalette), so anything that is bytes or a plain array goes there.
+export const isPaletteArgument = (value) => isUint8Array(value) || isUint8ClampedArray(value) || Array.isArray(value);
 
 // Validates `options` against the keys a function accepts and fills in defaults:
 //   colorSpace: 'rgb' (default) or 'oklab', the space colours are clustered and matched in; when mapping with a
@@ -801,6 +807,8 @@ export const checkK = (k) => {
 
 // The settings of dither, which a caller may write as options of their own; naming one of these gets a pointer to the
 // object form.
+// The clustering options, which a call that maps with a palette refuses with a hint.
+const clusteringSettings = ['precision', 'alpha', 'transparent'];
 const ditherSettings = ['ditherMethod', 'ditherStrength', 'ditherSteps', 'method', 'strength', 'steps', 'mix'];
 
 export const parseOptions = (options, allowed, image) => {
@@ -813,6 +821,7 @@ export const parseOptions = (options, allowed, image) => {
     for (const key of Object.keys(options)) {
         if (!allowed.includes(key)) {
             const hint = allowed.includes('dither') && ditherSettings.includes(key) ? ' Dithering settings go inside the dither option: dither: { method, strength, steps }.'
+                : allowed.includes('dither') && clusteringSettings.includes(key) ? ` ${key} applies only when the image is clustered: with a palette, nothing is.`
                 : '';
             throw fail('invalid-argument', `Invalid option '${key}': expected one of ${allowed.join(', ')}.${hint}`, `options.${key}`);
         }

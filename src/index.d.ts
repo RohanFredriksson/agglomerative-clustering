@@ -141,7 +141,7 @@ declare const clusteringBrand: unique symbol;
  * A palette: flat RGB bytes (`[r, g, b, r, g, b, …]`) that also know the colour space they were made in. It is an
  * ordinary `Uint8Array` (its `constructor` is `Uint8Array`, so `toEqual(new Uint8Array(…))` in a test passes) with a
  * hidden `colorSpace` tag, so everything that takes bytes (indexing, `length`, `subarray`, encoders, files) takes it.
- * What the tag adds: `quantizeWithPalette` and `quantizeToIndicesWithPalette` match pixels in a palette's own space
+ * What the tag adds: `quantize(image, palette)` and `quantizeToIndices(image, palette)` match pixels in a palette's own space
  * unless you name another, so a palette made with `colorSpace: 'oklab'` is mapped the way it was made without you
  * having to remember. Every function here that returns a palette returns this. `slice`, `subarray` and structured
  * clones (`postMessage`, storage) give plain `Uint8Array`s without the tag, matched in RGB unless you say otherwise;
@@ -306,13 +306,13 @@ export type DitherOptions =
     | { method?: 'floyd-steinberg' | 'atkinson' | undefined; strength?: number | undefined; steps?: undefined }
     | { method: 'ordered'; strength?: number | undefined; steps?: DitherSteps | undefined };
 
-/** Options for mapping pixels to a palette: `clustering.quantize`, `quantizeWithPalette`, and the mapping half of `quantize` and `quantizeToIndices`. With `signal` or `onProgress`, mapping runs in slices, as clustering does. */
+/** Options for mapping pixels to a palette: `clustering.quantize`, `quantize(image, palette)` (and the deprecated `quantizeWithPalette`), and the mapping half of `quantize(image, k)` and `quantizeToIndices(image, k)`. With `signal` or `onProgress`, mapping runs in slices, as clustering does. */
 export interface MappingOptions extends ProgressOptions {
     /**
      * The space pixels are matched to their nearest palette colour in. The default is the space the colours were made in:
-     * the clustering's in `clustering.quantize`, a `Palette`'s own in `quantizeWithPalette` and
-     * `quantizeToIndicesWithPalette`; `'rgb'` for plain bytes, and in `quantize` and `quantizeToIndices`, which match in the
-     * space they cluster in.
+     * the clustering's in `clustering.quantize`, a `Palette`'s own in `quantize(image, palette)` and
+     * `quantizeToIndices(image, palette)`; `'rgb'` for plain bytes, and in `quantize(image, k)` and
+     * `quantizeToIndices(image, k)`, which match in the space they cluster in.
      */
     colorSpace?: ColorSpace | undefined;
     /**
@@ -343,7 +343,7 @@ export interface IndexOptions {
      * transparent one) and 8-bit indices, the limit of a GIF or palette PNG; at least one colour is kept when any pixel is visible (an image with none gives just the transparent entry). Where
      * this function builds the palette itself it also leaves the pixels below the cutoff out of clustering (see
      * `ClusteringOptions.transparent`), so its palette is `buildPalette(image, k - 1, { transparent })`'s. With a palette
-     * you supply (`quantizeToIndicesWithPalette`) there is no `k`: the entry is added to your palette as it is. In
+     * you supply (`quantizeToIndices(image, palette)`) there is no `k`: the entry is added to your palette as it is. In
      * `clustering.quantizeToIndices` the default is the cutoff the clustering was made with.
      */
     transparent?: boolean | number | undefined;
@@ -351,7 +351,7 @@ export interface IndexOptions {
 
 /** The options of `quantizeToIndices`: clustering, mapping and indexed-output options. */
 export type QuantizeIndexOptions = QuantizeOptions & IndexOptions;
-/** The options of `clustering.quantizeToIndices` and `quantizeToIndicesWithPalette`: mapping and indexed-output options. */
+/** The options of `clustering.quantizeToIndices` and `quantizeToIndices(image, palette)`: mapping and indexed-output options. */
 export type MappingIndexOptions = MappingOptions & IndexOptions;
 
 interface IndexedImageFields {
@@ -364,7 +364,7 @@ interface IndexedImageFields {
     palette: Palette;
     /**
      * The colours without the transparent entry: `palette` when there is none (`transparentIndex` is `null`), else
-     * `palette` up to that entry. Pass it to `quantizeToIndicesWithPalette` to map another image with the same colours, so the
+     * `palette` up to that entry. Pass it to `quantizeToIndices(image, colors)` to map another image with the same colours, so the
      * transparent entry isn't mistaken for a black colour and added twice.
      */
     colors: Palette;
@@ -506,12 +506,22 @@ export interface ClusteringInfo {
  *     entry, so its entries are all colours. Fewer come back when the image has fewer distinct colours.
  */
 export function quantize<I extends ImageLike>(image: I, k: number, options?: QuantizeOptions): Promise<ImageResult<I>>;
+/**
+ * Maps each pixel of `image` to its nearest colour in `palette` (since 4.4.0; what `quantizeWithPalette` does, and the form
+ * 5.0 keeps). Nothing is clustered, so `precision`, `alpha` and `transparent` are errors here.
+ */
+export function quantize<I extends ImageLike>(image: I, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
+/** Either form, for a value typed as a count or a palette: only the options both forms take. */
+export function quantize<I extends ImageLike>(image: I, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
 
 /**
  * Maps each pixel of `image` to its nearest colour in a palette you supply (an edited swatch, a brand palette, one cut
  * from a clustering). Pixels are matched in the palette's own colour space if it is a `Palette` (one this library made),
  * so an OKLab palette maps the way `clustering.quantize` does; plain bytes carry no space and are matched in RGB. Name a
  * `colorSpace` to override either. Returns the same kind of thing as `quantize`.
+ *
+ * @deprecated Use `quantize(image, palette, options)`, which takes the same palette and options (since 4.4.0). This name
+ *     keeps working through 4.x and is removed in 5.0.
  */
 export function quantizeWithPalette<I extends ImageLike>(image: I, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
 
@@ -526,7 +536,20 @@ export function quantizeWithPalette<I extends ImageLike>(image: I, palette: Pale
  *     `k = 1` can give 2 entries; an image with no visible pixels gives just the transparent entry.
  */
 export function quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
+/**
+ * Returns each pixel's index into `palette`, which is returned too (since 4.4.0; what `quantizeToIndicesWithPalette` does,
+ * and the form 5.0 keeps). With `transparent`, the transparent entry is added after the palette. Nothing is clustered, so
+ * `precision` and `alpha` are errors here.
+ */
+export function quantizeToIndices(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+/** Either form, for a value typed as a count or a palette: only the options both forms take. */
+export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
 
-/** Like `quantizeWithPalette`, but returns indices into `palette`, which is returned too. */
+/**
+ * Like `quantizeWithPalette`, but returns indices into `palette`, which is returned too.
+ *
+ * @deprecated Use `quantizeToIndices(image, palette, options)`, which takes the same palette and options, `transparent`
+ *     included (since 4.4.0). This name keeps working through 4.x and is removed in 5.0.
+ */
 export function quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
 export {};
