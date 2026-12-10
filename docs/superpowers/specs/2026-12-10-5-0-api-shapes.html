@@ -382,6 +382,7 @@ const out = await quantize(image, palette);</code></pre>
       </tbody>
     </table>
     <p class="note" style="margin-top:10px">Copying the image adds about 1 ms at photo size and up to 20% at 12 MP. With <code>transfer: true</code> it costs nothing, so the handle isn't worth a concept.</p>
+    <p class="note"><strong>Corrected after review:</strong> this spike copied the image before starting the timer, so the transferred column leaves out the copy a slider has to make. The re-run in <code>2026-12-10-5-0-b-and-c.html</code> measures +13% at 12 MP when transferring, and twice the peak memory at 48 MP. The figures above are kept as they were first reported.</p>
   </div>
 </div>
 

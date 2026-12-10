@@ -1,4 +1,8 @@
-768x512 dither off: kept image 7.7 ms, sent (copied) 8.9 ms, sent (transferred) 8.3 ms
-768x512 dither floyd-steinberg: kept image 26.4 ms, sent (copied) 27.1 ms, sent (transferred) 25.4 ms
-4000x3000 dither off: kept image 227.0 ms, sent (copied) 274.3 ms, sent (transferred) 227.0 ms
-4000x3000 dither floyd-steinberg: kept image 767.5 ms, sent (copied) 823.7 ms, sent (transferred) 757.3 ms
+Median time per call; peak extra memory (process RSS during the calls, above the RSS before them).
+Mapping to a 16-colour palette, Node v22.23.5.
+768x512 (0.4 MP) dither off: kept 7.7 ms, +38 MB; copied 8.4 ms, +59 MB; transferred 8.2 ms, +63 MB; vs kept: copied 9%, transferred 6%
+768x512 (0.4 MP) dither floyd-steinberg: kept 25.5 ms, +38 MB; copied 26.6 ms, +65 MB; transferred 26.3 ms, +63 MB; vs kept: copied 5%, transferred 3%
+4000x3000 (12.0 MP) dither off: kept 231.4 ms, +92 MB; copied 292.2 ms, +94 MB; transferred 261.1 ms, +46 MB; vs kept: copied 26%, transferred 13%
+4000x3000 (12.0 MP) dither floyd-steinberg: kept 780.9 ms, +92 MB; copied 830.3 ms, +92 MB; transferred 796.0 ms, +46 MB; vs kept: copied 6%, transferred 2%
+8000x6000 (48.0 MP) dither off: kept 1178.0 ms, +186 MB; copied 1410.4 ms, +370 MB; transferred 1278.7 ms, +372 MB; vs kept: copied 20%, transferred 9%
+8000x6000 (48.0 MP) dither floyd-steinberg: kept 3523.8 ms, +190 MB; copied 3755.0 ms, +372 MB; transferred 3572.5 ms, +367 MB; vs kept: copied 7%, transferred 1%
