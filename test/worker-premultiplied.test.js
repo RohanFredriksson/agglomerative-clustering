@@ -3,6 +3,7 @@ import { describe, it, expect, afterAll, afterEach, vi } from 'vitest';
 import { Worker } from 'worker_threads';
 import * as ac from '../dist/index.mjs';
 import { createWorker } from '../dist/worker.mjs';
+import { plain } from './image.js';
 
 const width = 48, height = 32;
 const make = () => {
@@ -19,15 +20,13 @@ const make = () => {
 const image = () => ({ data: make(), format: 'rgba', width, height, premultiplied: true });
 
 const worker = createWorker();
-const open = [];
-const track = (handle) => {open.push(handle); return handle;};
-afterEach(async () => {vi.restoreAllMocks(); for (const handle of open.splice(0)) {await handle.release();}});
+afterEach(() => {vi.restoreAllMocks();});
 afterAll(() => worker.terminate());
 
 describe('worker entry, premultiplied images', () => {
 
     it('buildPalette matches the main entry', async () => {
-        expect(await worker.buildPalette(image(), 16)).toEqual(await ac.buildPalette(image(), 16));
+        expect((await worker.buildPalette(image(), 16)).toJSON()).toEqual((await ac.buildPalette(image(), 16)).toJSON());
     });
 
     it('quantize matches the main entry, with and without dithering, and carries premultiplied', async () => {
@@ -38,23 +37,11 @@ describe('worker entry, premultiplied images', () => {
         }
     });
 
-    it('quantizeToIndices and quantizeWithPalette match the main entry', async () => {
-        expect(await worker.quantizeToIndices(image(), 16)).toEqual(await ac.quantizeToIndices(image(), 16));
+    it('quantizeToIndices, and both calls with a palette, match the main entry', async () => {
+        expect(plain(await worker.quantizeToIndices(image(), 16))).toEqual(plain(await ac.quantizeToIndices(image(), 16)));
         const palette = await ac.buildPalette(image(), 8);
-        expect(await worker.quantizeWithPalette(image(), palette)).toEqual(await ac.quantizeWithPalette(image(), palette));
-    });
-
-    it('an image handle maps like the main entry', async () => {
-        const handle = track(await worker.cluster(image()));
-        const clustering = await ac.buildClustering(image());
-        expect(await handle.quantize(16)).toEqual(await clustering.quantize(image(), 16));
-        expect(await handle.quantizeToIndices(16)).toEqual(await clustering.quantizeToIndices(image(), 16));
-    });
-
-    it('a loaded handle maps a premultiplied image', async () => {
-        const clustering = await ac.buildClustering(image());
-        const loaded = track(await worker.load(clustering));
-        expect(await loaded.quantize(image(), 16)).toEqual(await clustering.quantize(image(), 16));
+        expect(await worker.quantize(image(), palette)).toEqual(await ac.quantize(image(), palette));
+        expect(plain(await worker.quantizeToIndices(image(), palette))).toEqual(plain(await ac.quantizeToIndices(image(), palette)));
     });
 
     it('an unknown key rejects without posting', async () => {
@@ -75,10 +62,12 @@ describe('worker entry, premultiplied images', () => {
         const cases = {
             'bad format and unknown key': { data: small(), format: 'nope', foo: 1 },
             'size mismatch and unknown key': { data: small(), format: 'rgba', width: 3, height: 4, foo: 1 },
-            'premultiplied on rgb': { data: new Uint8Array(48), format: 'rgb', premultiplied: true },
-            'premultiplied 1': { data: small(), format: 'rgba', premultiplied: 1 },
-            'premultiplied function': { data: small(), format: 'rgba', premultiplied: () => {} },
-            'premultiplied symbol': { data: small(), format: 'rgba', premultiplied: Symbol('x') },
+            'no size and a misspelt one': { data: small(), format: 'rgba', widht: 4, height: 4 },
+            'no size': { data: small(), format: 'rgba' },
+            'premultiplied on rgb': { data: new Uint8Array(48), format: 'rgb', width: 4, height: 4, premultiplied: true },
+            'premultiplied 1': { data: small(), format: 'rgba', width: 4, height: 4, premultiplied: 1 },
+            'premultiplied function': { data: small(), format: 'rgba', width: 4, height: 4, premultiplied: () => {} },
+            'premultiplied symbol': { data: small(), format: 'rgba', width: 4, height: 4, premultiplied: Symbol('x') },
         };
         for (const [name, bad] of Object.entries(cases)) {
             const expected = await ac.buildPalette(bad, 4).catch((e) => e);

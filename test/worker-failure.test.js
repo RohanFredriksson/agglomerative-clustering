@@ -8,9 +8,10 @@ import { join, resolve, dirname } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import * as dropIn from '../dist/worker.mjs';
 import { timeLimit } from './timeout.js';
+import { rgba } from './image.js';
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
-const image = new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255);
+const image = rgba(new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), 8);
 
 const folder = mkdtempSync(join(tmpdir(), 'ac-broken-'));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -35,12 +36,12 @@ describe('a worker that cannot start', () => {
             expect(outcome.code, `call ${attempt}`).toBe('worker-failed');
         }
         // Calls made together all fail, not just the first.
-        const together = await Promise.all([settle(worker.buildPalette(image, 4)), settle(worker.buildClustering(image)), settle(worker.cluster(image))]);
+        const together = await Promise.all([settle(worker.buildPalette(image, 4)), settle(worker.buildClustering(image)), settle(worker.quantize(image, 4))]);
         expect(together.map((outcome) => outcome.code)).toEqual(['worker-failed', 'worker-failed', 'worker-failed']);
 
         // The problem goes away: the next call starts a fresh worker and works.
         copyFileSync(join(dist, 'worker-thread.mjs'), join(folder, 'worker-thread.mjs'));
-        expect(await worker.buildPalette(image, 4)).toEqual(await broken.createWorker().buildPalette(image, 4));
+        expect((await worker.buildPalette(image, 4)).toJSON()).toEqual((await broken.createWorker().buildPalette(image, 4)).toJSON());
         await worker.terminate();
     }, timeLimit(60000));
 
@@ -50,12 +51,13 @@ describe('the shared worker', () => {
 
     it('passes init its options', async () => {
         await expect(dropIn.init({ wasm: 5 })).rejects.toMatchObject({ code: 'invalid-argument' });
-        // A wasm that can't be loaded is the next call's failure, not init's: init only records it.
-        await expect(dropIn.init({ wasm: join(folder, 'no-such-file.wasm') })).resolves.toBeUndefined();
+        // From 5.0 init settles when the worker's module is ready, so a wasm that can't be loaded is init's failure, and
+        // each call after it fails the same way until the worker is restarted.
+        await expect(dropIn.init({ wasm: join(folder, 'no-such-file.wasm') })).rejects.toMatchObject({ code: 'wasm-load-failed' });
         await expect(dropIn.buildPalette(image, 4)).rejects.toMatchObject({ code: 'wasm-load-failed' });
         await dropIn.terminate();
         // And it still starts normally afterwards.
-        expect((await dropIn.buildPalette(image, 4)).length).toBeGreaterThan(0);
+        expect((await dropIn.buildPalette(image, 4)).size).toBeGreaterThan(0);
         await dropIn.terminate();
     });
 

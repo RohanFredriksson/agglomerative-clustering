@@ -14,7 +14,7 @@ import { timeLimit } from './timeout.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
-const image = new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255);
+const image = { data: new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), format: 'rgba', width: 8, height: 8 };
 const folder = mkdtempSync(join(tmpdir(), 'ac-script-'));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
@@ -35,7 +35,7 @@ describe('createWorker({ script })', () => {
         for (const script of [relative(process.cwd(), join(copy, 'worker-thread.mjs')), pathToFileURL(join(copy, 'worker-thread.mjs')), pathToFileURL(join(copy, 'worker-thread.mjs')).href]) {
             const worker = createWorker({ script });
             try {
-                expect(await worker.buildPalette(image, 4)).toEqual(expected);
+                expect((await worker.buildPalette(image, 4)).toJSON()).toEqual(expected.toJSON());
             } finally {
                 await worker.terminate();
             }
@@ -99,13 +99,13 @@ describe('init({ script }) for the shared worker', () => {
         const { status, output } = runModule(`
             import * as ac from ${JSON.stringify(pathToFileURL(join(dist, 'worker.mjs')).href)};
             await ac.init({ script: ${JSON.stringify(join(copy, 'worker-thread.mjs'))} });
-            const palette = await ac.buildPalette(new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), 2);
+            const palette = await ac.buildPalette({ data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), format: 'rgba', width: 2, height: 1 }, 2);
             const later = await ac.init({ script: ${JSON.stringify(join(dist, 'worker-thread.mjs'))} }).then(() => 'accepted', (error) => error.code + ' ' + error.argument);
             const same = await ac.init({ script: ${JSON.stringify(join(copy, 'worker-thread.mjs'))} }).then(() => 'accepted', (error) => error.code);
-            console.log(palette.length, later, same);
+            console.log(palette.size, later, same);
             await ac.terminate();
         `);
-        expect(output).toBe('6 invalid-argument options.script accepted');
+        expect(output).toBe('2 invalid-argument options.script accepted');
         expect(status).toBe(0);
     });
 
@@ -117,7 +117,7 @@ describe('init({ script }) leaves nothing unhandled', () => {
         const { status, output } = runModule(`
             import * as ac from ${JSON.stringify(pathToFileURL(join(dist, 'worker.mjs')).href)};
             ac.init({ script: '/nonexistent/worker-thread.mjs' });
-            const code = await ac.buildPalette({ data: new Uint8Array(16).fill(9), format: 'rgba' }, 2).then(() => 'ok', (error) => error.code);
+            const code = await ac.buildPalette({ data: new Uint8Array(16).fill(9), format: 'rgba', width: 2, height: 2 }, 2).then(() => 'ok', (error) => error.code);
             console.log(code);
             await ac.terminate();
         `);
@@ -125,16 +125,16 @@ describe('init({ script }) leaves nothing unhandled', () => {
         expect(status).toBe(0);
     });
 
-    it('awaited, it resolves once the options are recorded, and the next call rejects with worker-failed', () => {
+    it('awaited, it rejects with worker-failed (it settles when the worker is ready, from 5.0), and so does the next call', () => {
         const { status, output } = runModule(`
             import * as ac from ${JSON.stringify(pathToFileURL(join(dist, 'worker.mjs')).href)};
             const first = await ac.init({ script: '/nonexistent/worker-thread.mjs' }).then(() => 'resolved', (error) => error.code);
-            const code = await ac.buildPalette({ data: new Uint8Array(16).fill(9), format: 'rgba' }, 2).then(() => 'ok', (error) => error.code);
+            const code = await ac.buildPalette({ data: new Uint8Array(16).fill(9), format: 'rgba', width: 2, height: 2 }, 2).then(() => 'ok', (error) => error.code);
             const bad = await ac.init({ wasm: 5 }).then(() => 'resolved', (error) => error.code + ' ' + error.argument);
             console.log(first, code, bad);
             await ac.terminate();
         `);
-        expect(output).toBe('resolved worker-failed invalid-argument options.wasm');
+        expect(output).toBe('worker-failed worker-failed invalid-argument options.wasm');
         expect(status).toBe(0);
     });
 
@@ -229,11 +229,11 @@ describe('choosing worker_threads or a Web Worker', () => {
             globalThis.window = globalThis;
             globalThis.document = { baseURI: 'http://localhost/' };
             const { buildPalette, terminate } = await import(${JSON.stringify(pathToFileURL(join(dist, 'worker.mjs')).href)});
-            const palette = await buildPalette(new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), 2);
-            console.log(palette.length);
+            const palette = await buildPalette({ data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), format: 'rgba', width: 2, height: 1 }, 2);
+            console.log(palette.size);
             await terminate();
         `);
-        expect(output).toBe('6');
+        expect(output).toBe('2');
         expect(status).toBe(0);
     });
 
@@ -241,14 +241,14 @@ describe('choosing worker_threads or a Web Worker', () => {
     // script, found from the working directory), and where it can't, the error says why.
     it('works bundled into CommonJS, and says why when it cannot find the script', async () => {
         const result = await build({
-            stdin: { contents: `const ac = require(${JSON.stringify(join(dist, 'worker.mjs'))}); ac.buildPalette(new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), 2).then((p) => { console.log(p.length); return ac.terminate(); }, (e) => { console.log(e.code + ': ' + e.message); return ac.terminate(); });`, resolveDir: root },
+            stdin: { contents: `const ac = require(${JSON.stringify(join(dist, 'worker.mjs'))}); ac.buildPalette({ data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), format: 'rgba', width: 2, height: 1 }, 2).then((p) => { console.log(p.size); return ac.terminate(); }, (e) => { console.log(e.code + ': ' + e.message); return ac.terminate(); });`, resolveDir: root },
             bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'silent',
         });
         const bundle = join(folder, 'bundle.cjs');
         writeFileSync(bundle, result.outputFiles[0].text);
         // From the project (where Node finds the package by name, as an app's would be).
         const found = spawnSync(process.execPath, [bundle], { cwd: root, encoding: 'utf8', timeout: timeLimit(60000) });
-        expect(`${found.stdout}${found.stderr}`.trim()).toBe('6');
+        expect(`${found.stdout}${found.stderr}`.trim()).toBe('2');
         // From somewhere the package isn't installed.
         const lost = spawnSync(process.execPath, [bundle], { cwd: tmpdir(), encoding: 'utf8', timeout: timeLimit(60000) });
         const output = `${lost.stdout}${lost.stderr}`.trim();

@@ -628,7 +628,11 @@ const makeWorker = (options, allowScript) => {
             initial = {wasm: initialWasm};
             initialising = null;
         }
-        return invoke('init', [], [], origin).then(() => {});
+        const ready = invoke('init', [], [], origin).then(() => {});
+        // A failure to start also fails the calls after it, so `init()` as a setup line without await must not be an
+        // unhandled rejection: the promise is marked handled, and awaiting it still rejects.
+        ready.catch(() => {});
+        return ready;
     };
 
     // Stops the worker. Calls still waiting are rejected, and later calls fail. Every call of it returns the same promise,
