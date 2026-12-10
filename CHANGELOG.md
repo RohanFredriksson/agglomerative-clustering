@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.5.0 (unreleased)
+## 4.5.0
 
 ### Added
 - **`entries` on `quantizeToIndices` results.** The same `Palette` as `palette` (the colours and, after them, the transparent entry), under the name 5.0 gives it: in 5.0 `palette` becomes the colours without the transparent entry (today's `colors`), so an encoder that reads `palette` would lose that entry without an error. Reading `entries` now makes that change a no-op. On every function and method that returns indices, on both entries. Through a worker, `entries` and `palette` are one object too. Code that compares a whole result with `toEqual` sees one more key, code that rebuilds a result with `{ ...result, palette }` should set `entries` too (the guides' `rankIndices` does), and a value typed `IndexedImage` that you build yourself needs `entries` to compile. This is the last addition to 4.x; the rest of 4.x is fixes and speed (PRINCIPLES "Decided for 5.0").
