@@ -1,12 +1,13 @@
 import createWasmModule from './clustering.js';
 import {choose} from './choose.js';
 import {
-    parseDither, checkK, isPaletteArgument, parseOptions, alphaModeCodes, clusterOptions, quantizeOptions, mapOptions, quantizeIndexOptions, mapIndexOptions,
-    version, fail, colorSpaceCodes, colorSpaces, colorSpaceName, isUint8Array, isUint8ClampedArray, isArrayBufferLike, isOptionsObject, snapshot, isPalette, isClustering, markPalette, markClustering, setEngine, imageHint,
-    latestVersion, imageFormats, channels, hasAlpha, formatNames, detachedError, describe, readHeader, checkPalette, isDetached, imageDataLike, isImageData, checkImageDataPixels, maxBytes, sizeText, tooLarge, sniffImageFormat, bareImageError, checkImageBody, imageCopy, checkSize, checkPixelArray, checkNotEmpty, checkChoice,
+    checkK, isPaletteArgument, parseOptions, clusterOptions, quantizeOptions, mapOptions, quantizeIndexOptions, mapIndexOptions, chooseOptions,
+    version, fail, colorSpaceCodes, colorSpaceName, isUint8Array, isArrayBufferLike, isOptionsObject, snapshot, imageHint,
+    latestVersion, detachedError, isDetached, imageDataLike, isImageData, checkImageDataPixels, maxBytes, sizeText, tooLarge, bareImageError, checkImageBody, imageCopy, checkNotEmpty, checkChoice,
+    makePalette, adoptClustering, paletteArgument, clusteringArgument, cutBytes, cutWeights, requireWeights,
 } from './shared.js';
 
-// The library's version, the stored-data format version, and the Palette and Clustering types (see shared.js).
+// The library's version, the stored-data format version, and the Palette and Clustering classes (see shared.js).
 export {version, Palette, Clustering, errorCodes, isCodedError, ditherMethods, ditherSteps, colorSpaces, imageFormats, alphaModes} from './shared.js';
 // The version of stored data (clusterings) this build writes. It reads this one and format 2 (see readHeader). Unlike
 // `version`, it changes only when the stored format does, so a 3.x release that keeps the format keeps this number.
@@ -338,80 +339,58 @@ const held = (data) => Module ? data : data.slice();
 
 const load = (image) => {
 
-    if (ArrayBuffer.isView(image)) {
-        // What a bare typed array must be (see checkPixelArray, which the worker entry runs too); a detached one is reported first.
-        checkPixelArray(image);
-        if (isDetached(image)) {throw detachedError('bare');}
-    }
-
-    if (isUint8Array(image)) {
-        const bare = bareImageError(image);
-        if (bare) {throw bare;}
-        return {data: held(image), format: 'rgba', premultiplied: false};
-    }
+    // A typed array says neither its layout nor its size (see bareImageError, which the worker entry runs too).
+    if (ArrayBuffer.isView(image)) {throw bareImageError(image);}
 
     if (isImageData(image)) {
         if (isDetached(image.data)) {
             throw detachedError('imagedata');
         }
         checkImageDataPixels(image);
-        return {data: held(bytes(image.data)), format: 'rgba', width: image.width, premultiplied: false};
+        return {data: held(bytes(image.data)), format: 'rgba', width: image.width, height: image.height, premultiplied: false};
     }
 
     if (typeof image !== 'object' || !image || !image.data || !image.format) {
-        throw fail('invalid-argument', `Invalid image: expected object with \`data\` and \`format\`.${imageHint(image)}`, 'image');
+        throw fail('invalid-argument', `Invalid image: expected object with \`data\`, \`format\`, \`width\` and \`height\`.${imageHint(image)}`, 'image');
     }
 
     const premultiplied = checkImageBody(image);
-    return {data: held(bytes(image.data)), format: image.format, width: image.width, premultiplied};
+    return {data: held(bytes(image.data)), format: image.format, width: image.width, height: image.height, premultiplied};
 
 };
 
+// A mapped image comes back as the kind given: ImageData for ImageData; for an image object, one with its own keys and new data.
 const getWrapper = (image) => {
     if (isImageData(image)) {
         // In the input's own class and colour space (see imageDataLike).
         return (output) => imageDataLike(image, new Uint8ClampedArray(output.buffer));
     }
-    if (!isUint8Array(image) && typeof image === 'object' && image && image.data && image.format) {
-        const {format, width, height, premultiplied} = image;
-        return (output) => {
-            const result = {data: output, format};
-            if (width !== undefined) {result.width = width;}
-            if (height !== undefined) {result.height = height;}
-            if (premultiplied !== undefined) {result.premultiplied = premultiplied;}
-            return result;
-        };
-    }
-    return (output) => output;
+    const {format, width, height, premultiplied} = image;
+    return (output) => {
+        const result = {data: output, format, width, height};
+        if (premultiplied !== undefined) {result.premultiplied = premultiplied;}
+        return result;
+    };
 };
 
 // Decodes _quantize_indices output: [entries, transparent index, index bytes] as 32-bit little-endian values, then
-// the palette, then the indices. `image` is the caller's original input, for its width and height.
+// the entries, then the indices. `image` is the caller's image, for its width and height. `entries` is every colour an
+// encoder writes, the transparent entry last; `palette` is the colours without it, for mapping again.
 const unpackIndices = (output, image, colorSpace) => {
     const view = new DataView(output.buffer, output.byteOffset, output.byteLength);
-    const entries = view.getUint32(0, true);
+    const count = view.getUint32(0, true);
     const transparent = view.getInt32(4, true);
     const indexBytes = view.getUint32(8, true);
-    const palette = markPalette(output.slice(12, 12 + 3 * entries), colorSpace);
-    const start = 12 + 3 * entries;
-    const count = (output.length - start) / indexBytes;
+    const entries = output.slice(12, 12 + 3 * count);
+    const start = 12 + 3 * count;
     const Indices = indexBytes === 1 ? Uint8Array : indexBytes === 2 ? Uint16Array : Uint32Array;
-    const indices = new Indices(count);
+    const indices = new Indices((output.length - start) / indexBytes);
     // Little-endian, like the WASM heap, which Emscripten's own typed-array views already assume of the host.
     new Uint8Array(indices.buffer).set(output.subarray(start));
-    // `colors` is the palette without the transparent entry, ready to map with again (the entry is black and takes no part in matching)
-    const colors = transparent < 0 ? palette : markPalette(palette.slice(0, 3 * transparent), colorSpace);
-    // `entries` is `palette` under the name 5.0 gives it (where `palette` becomes the colours without the entry, `colors` here).
-    const result = {palette, entries: palette, colors, indices, indexBits: 8 * indexBytes, transparentIndex: transparent < 0 ? null : transparent};
-    if (!isUint8Array(image)) {
-        if (image.width !== undefined) {result.width = image.width;}
-        if (image.height !== undefined) {result.height = image.height;}
-    }
-    return result;
+    // Its own bytes, apart from `entries`, which the caller may change.
+    const palette = makePalette(entries.slice(0, transparent < 0 ? entries.length : 3 * transparent), colorSpace);
+    return {entries, palette, indices, indexBits: 8 * indexBytes, transparentIndex: transparent < 0 ? null : transparent, width: image.width, height: image.height};
 };
-
-// The space to match pixels to a palette in: the one the caller names, else the one a Palette was made in, else RGB.
-const matchingSpace = (o, palette) => o.colorSpaceGiven ? o.colorSpace : colorSpaceCodes[isPalette(palette) ? palette.colorSpace : 'rgb'];
 
 // Allocates `length` bytes in the WASM heap, or throws a coded out-of-memory error.
 const allocate = (wasm, length) => {
@@ -606,16 +585,6 @@ const mapInSlices = async (wasm, image, source, colorSpace, indices, cutoff, o, 
     }
 };
 
-// The functions that read a clustering take no options: a clustering already says how it was made. An options object passed
-// anyway (say { colorSpace: 'oklab' }, expecting it to apply) would be silently ignored, so it is an error. undefined is fine.
-// `name` is how the caller wrote the call (the method, `clustering.getPalette`), whose message points at the method form
-// of mapping.
-const noOptions = (name, extra) => {
-    if (extra.some((value) => value !== undefined)) {
-        throw fail('invalid-argument', `Invalid arguments: ${name} takes no options (a clustering already records its colour space, precision and cutoff). To map pixels with other options, use clustering.quantize(image, k, options).`, 'options');
-    }
-};
-
 // Every function checks its arguments and takes its bytes (see `held`) before it waits for anything: when the module is
 // already loaded, `Module || await acquire()` doesn't wait, and the work up to the first slice of a long clustering
 // happens before the call returns.
@@ -631,10 +600,10 @@ export const buildClustering = async (image, options) => {
         const report = reporter(o);
         const clustering = await clusterInSlices(wasm, image, o, report, 1);
         report(1);
-        return markClustering(clustering);
+        return adoptClustering(clustering);
     }
 
-    return markClustering(call(wasm, [image.data], (imagePointer) => wasm._get_clustering(imagePointer, image.data.length, codes[image.format], o.colorSpace, o.precision, o.alpha, o.transparent), o.precision, image.premultiplied));
+    return adoptClustering(call(wasm, [image.data], (imagePointer) => wasm._get_clustering(imagePointer, image.data.length, codes[image.format], o.colorSpace, o.precision, o.alpha, o.transparent), o.precision, image.premultiplied));
 
 };
 
@@ -650,121 +619,53 @@ export const buildPalette = async (image, k, options) => {
         const report = reporter(o);
         const clustering = await clusterInSlices(wasm, image, o, report, 0.99);
         checkAborted(o.signal);
-        const palette = call(wasm, [clustering], (clusteringPointer) => wasm._get_palette_from_clustering(clusteringPointer, clustering.length, k));
+        const palette = adoptClustering(clustering).getPalette(k);
         report(1);
-        return markPalette(palette, colorSpaceName(o.colorSpace));
+        return palette;
     }
 
-    return markPalette(call(wasm, [image.data], (imagePointer) => wasm._get_palette(imagePointer, image.data.length, codes[image.format], k, o.colorSpace, o.precision, o.alpha, o.transparent), o.precision, image.premultiplied), colorSpaceName(o.colorSpace));
+    return makePalette(call(wasm, [image.data], (imagePointer) => wasm._get_palette(imagePointer, image.data.length, codes[image.format], k, o.colorSpace, o.precision, o.alpha, o.transparent), o.precision, image.premultiplied), colorSpaceName(o.colorSpace));
 
 };
 
-// The cuts take the name they were called by, for their messages: the methods on Clustering (or the function that cuts).
-const cutPalette = async (name, clustering, k, extra) => {
-
-    const header = readHeader(clustering);
-    k = checkK(k);
-    noOptions(name, extra);
-    clustering = held(clustering);
-    const wasm = Module || await acquire();
-
-    return markPalette(call(wasm, [clustering], (clusteringPointer) => wasm._get_palette_from_clustering(clusteringPointer, clustering.length, k)), colorSpaceName(header.colorSpace));
-
-};
-
-// The weight of each colour in the k-colour cut, in pixels (opacity-weighted), read from the clustering's records.
-const weightsOf = (wasm, clustering, header, k) => {
-    const bytes = call(wasm, [clustering], (clusteringPointer) => wasm._get_palette_weights(clusteringPointer, clustering.length, k));
-    if (header.merges > 0 && bytes.length === 0) {throw fail('invalid-clustering', "Invalid clustering: its weights are inconsistent.", 'clustering');}
-    return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
-};
-
-// The functions that report weights (swatches, the error curve) need a clustering from 3.x: 2.x recorded none. The others
-// (palettes and mapping) still read 2.x clusterings.
-const needsWeights = (header) => {
-    if (header.version < 3) {
-        throw fail('unsupported-version', `Unsupported clustering: format version ${header.version} (agglomerative-clustering ${header.version}.x) has no weights. Cluster the image again.`, 'clustering');
-    }
-};
-
-// A palette with the weight and share of the image of each of its colours, from one cut of one clustering, so the three
-// arrays line up by construction. Weights are pixels: fully transparent pixels count 0 and partly transparent ones in
-// proportion to their opacity, as in clustering. Shares are the weights divided by their total, so they sum to 1.
-const cutSwatches = async (name, clustering, k, extra) => {
-
-    const header = readHeader(clustering);
-    k = checkK(k);
-    noOptions(name, extra);
-    needsWeights(header);
-    clustering = held(clustering);
-    const wasm = Module || await acquire();
-
-    const palette = markPalette(call(wasm, [clustering], (clusteringPointer) => wasm._get_palette_from_clustering(clusteringPointer, clustering.length, k)), colorSpaceName(header.colorSpace));
-    const weights = weightsOf(wasm, clustering, header, k);
-    let total = 0;
-    for (const weight of weights) {total += weight;}
-    const shares = new Float64Array(weights.length);
-    if (total > 0) {for (let i = 0; i < weights.length; i++) {shares[i] = weights[i] / total;}}
-    return {palette, weights, shares};
-
-};
-
-// The same for an image: clusters it, then cuts, like buildPalette.
-export const buildSwatches = async (image, k, options) => {
+// quantize and quantizeToIndices with a palette: nothing is clustered, and the palette matches in its own space.
+const withPalette = async (image, palette, options, indices) => {
 
     image = imageCopy(image);
-    // Arguments are checked in the order they are given (image, then k, then options), as in every other function.
-    // `load` only validates here (buildClustering loads again); both see the copy, so the caller's fields are read once.
-    load(image);
-    k = checkK(k);
-    return cutSwatches('buildSwatches', await buildClustering(image, options), k, []);
+    const original = image;
+    const wrap = indices ? null : getWrapper(image);
+    image = load(image);
+    const own = paletteArgument(palette);
+    const o = parseOptions(options, indices ? mapIndexOptions : mapOptions, image);
+    const cutoff = indices ? o.transparent : 0;
+    checkNotEmpty(own.bytes, image, cutoff > 0 ? cutoff : 1);
+    const space = colorSpaceCodes[own.colorSpace];
+    const entries = own.bytes;
+    const wasm = Module || await acquire();
+    checkAborted(o.signal);
+    const output = (bytes) => indices ? unpackIndices(bytes, original, own.colorSpace) : wrap(bytes);
+
+    if (isControlled(o)) {
+        const report = reporter(o);
+        const result = output(await mapInSlices(wasm, image, {palette: entries}, space, indices, cutoff, o, report, 0));
+        report(1);
+        return result;
+    }
+
+    return output(indices
+        ? call(wasm, [image.data, entries], (imagePointer, palettePointer) => wasm._quantize_indices_with_palette(imagePointer, image.data.length, codes[image.format], palettePointer, entries.length, space, o.dither, o.ditherMethod, o.ditherSteps, o.width, cutoff), undefined, image.premultiplied)
+        : call(wasm, [image.data, entries], (imagePointer, palettePointer) => wasm._quantize_with_palette(imagePointer, image.data.length, codes[image.format], palettePointer, entries.length, space, o.dither, o.ditherMethod, o.ditherSteps, o.width), undefined, image.premultiplied, true));
 
 };
 
-// What a clustering holds, read from its header and records without the WASM module. `mse[k - 1]` is the mean
-// squared error per channel of the k-colour clustering: each pixel's squared distance to its cluster's colour,
-// weighted as in clustering, in 8-bit RGB values (RGB) or OKLab units (OKLab).
-const readInfo = async (name, clustering, extra) => {
+// A number of colours clusters the image first; a palette is used as given.
+export const quantize = async (image, colors, options) => {
 
-    const header = readHeader(clustering);
-    noOptions(name, extra);
-    needsWeights(header);
-    const colors = header.merges + (clustering.length >= header.headerLength + 3 ? 1 : 0);
-    const info = {formatVersion: header.version, colorSpace: colorSpaceName(header.colorSpace), precision: header.precision, transparent: header.transparent === 0 ? false : header.transparent, maxColors: colors, totalWeight: 0, mse: null, explained: null};
-
-    const view = new DataView(clustering.buffer, clustering.byteOffset, clustering.byteLength);
-    const pixels = 2 ** clustering[7] / (clustering[6] === 1 ? 255 : 1);
-    const total = view.getUint32(8, true);
-    info.totalWeight = total * pixels;
-    info.mse = new Float64Array(colors);
-    info.explained = new Float64Array(colors);
-    // The error of the leaf clusters: what `precision` below 8 discarded by grouping colours (0 before it was recorded).
-    let remaining = header.headerLength >= 17 ? view.getFloat32(13, true) : 0;
-    if (colors > 0) {info.mse[colors - 1] = remaining / total / 3;}
-    for (let i = header.merges - 1; i >= 0; i--) {
-        remaining += view.getFloat32(header.headerLength + 3 + i * header.recordLength + 17, true);
-        info.mse[i] = remaining / total / 3;
-    }
-    // Errors are sums of squares, so a cost that is negative or not a number can only come from damaged bytes (a clustering
-    // from 3.0.0-beta.1 has no checksum to catch them first).
-    for (let i = 0; i < colors; i++) {
-        if (!(info.mse[i] >= 0) || !Number.isFinite(info.mse[i])) {throw fail('invalid-clustering', "Invalid clustering: its recorded errors are not valid numbers, so it is damaged. Cluster the image again.", 'clustering');}
-    }
-    // The share of the image's variance each palette size keeps; 1 throughout for an image of one colour.
-    for (let i = 0; i < colors; i++) {
-        info.explained[i] = info.mse[0] > 0 ? Math.max(0, Math.min(1, 1 - info.mse[i] / info.mse[0])) : 1;
-    }
-    return info;
-
-};
-
-export const quantize = async (image, k, options) => {
-
-    if (isPaletteArgument(k)) {return quantizeWithPalette(image, k, options);}
+    if (isPaletteArgument(colors)) {return withPalette(image, colors, options, false);}
     image = imageCopy(image);
     const wrap = getWrapper(image);
     image = load(image);
-    k = checkK(k, true);
+    const k = checkK(colors, true);
     const o = parseOptions(options, quantizeOptions, image);
     const wasm = Module || await acquire();
 
@@ -781,63 +682,14 @@ export const quantize = async (image, k, options) => {
 
 };
 
-const quantizeFromClustering = async (image, clustering, k, options) => {
+// k counts the transparent entry (256 is a full GIF); a palette gets the entry added after it.
+export const quantizeToIndices = async (image, colors, options) => {
 
-    image = imageCopy(image);
-    const wrap = getWrapper(image);
-    image = load(image);
-    readHeader(clustering);
-    k = checkK(k);
-    const o = parseOptions(options, mapOptions, image);
-    clustering = held(clustering);
-    const wasm = Module || await acquire();
-    checkAborted(o.signal);
-    const colorSpace = o.colorSpaceGiven ? o.colorSpace : -1;
-
-    if (isControlled(o)) {
-        const report = reporter(o);
-        const mapped = wrap(await mapInSlices(wasm, image, {clustering, k}, colorSpace, false, 0, o, report, 0));
-        report(1);
-        return mapped;
-    }
-
-    const result = wrap(call(wasm, [image.data, clustering], (imagePointer, clusteringPointer) => wasm._quantize_with_clustering(imagePointer, image.data.length, codes[image.format], clusteringPointer, clustering.length, k, colorSpace, o.dither, o.ditherMethod, o.ditherSteps, o.width), undefined, image.premultiplied, true));
-    return result;
-
-};
-
-export const quantizeWithPalette = async (image, palette, options) => {
-
-    image = imageCopy(image);
-    const wrap = getWrapper(image);
-    image = load(image);
-    checkPalette(palette);
-    const o = parseOptions(options, mapOptions, image);
-    checkNotEmpty(palette, image, 1);
-    const space = matchingSpace(o, palette);
-    palette = held(palette);
-    const wasm = Module || await acquire();
-    checkAborted(o.signal);
-
-    if (isControlled(o)) {
-        const report = reporter(o);
-        const mapped = wrap(await mapInSlices(wasm, image, {palette}, space, false, 0, o, report, 0));
-        report(1);
-        return mapped;
-    }
-
-    const result = wrap(call(wasm, [image.data, palette], (imagePointer, palettePointer) => wasm._quantize_with_palette(imagePointer, image.data.length, codes[image.format], palettePointer, palette.length, space, o.dither, o.ditherMethod, o.ditherSteps, o.width), undefined, image.premultiplied, true));
-    return result;
-
-};
-
-export const quantizeToIndices = async (image, k, options) => {
-
-    if (isPaletteArgument(k)) {return quantizeToIndicesWithPalette(image, k, options);}
+    if (isPaletteArgument(colors)) {return withPalette(image, colors, options, true);}
     image = imageCopy(image);
     const original = image;
     image = load(image);
-    k = checkK(k, true);
+    const k = checkK(colors, true);
     const o = parseOptions(options, quantizeIndexOptions, image);
     const wasm = Module || await acquire();
 
@@ -854,88 +706,32 @@ export const quantizeToIndices = async (image, k, options) => {
 
 };
 
-const quantizeToIndicesFromClustering = async (image, clustering, k, options) => {
+// The k entries of a fixed palette that best represent the clustered image. Validates everything before its first await
+// (the palette is copied, so the caller may change it at once), then runs the search in choose.js on this thread: the cuts
+// are JavaScript, and each snap maps a few colours with the WebAssembly.
+export const chooseFrom = async (clustering, palette, k, options) => {
 
-    image = imageCopy(image);
-    const original = image;
-    image = load(image);
-    const header = readHeader(clustering);
-    k = checkK(k);
-    const o = parseOptions(options, mapIndexOptions, image);
-    clustering = held(clustering);
-    const wasm = Module || await acquire();
-    checkAborted(o.signal);
-    const colorSpace = o.colorSpaceGiven ? o.colorSpace : -1;
-
-    // The cutoff the clustering was made with is the default, so clustering and mapping agree unless a cutoff is named.
-    const cutoff = o.transparentGiven ? o.transparent : header.transparent;
-
-    if (isControlled(o)) {
-        const report = reporter(o);
-        const indexed = unpackIndices(await mapInSlices(wasm, image, {clustering, k}, colorSpace, true, cutoff, o, report, 0), original, colorSpaceName(header.colorSpace));
-        report(1);
-        return indexed;
-    }
-
-    const result = unpackIndices(call(wasm, [image.data, clustering], (imagePointer, clusteringPointer) => wasm._quantize_indices_with_clustering(imagePointer, image.data.length, codes[image.format], clusteringPointer, clustering.length, k, colorSpace, o.dither, o.ditherMethod, o.ditherSteps, o.width, cutoff), undefined, image.premultiplied), original, colorSpaceName(header.colorSpace));
-    return result;
-
-};
-
-export const quantizeToIndicesWithPalette = async (image, palette, options) => {
-
-    image = imageCopy(image);
-    const original = image;
-    image = load(image);
-    checkPalette(palette);
-    const o = parseOptions(options, mapIndexOptions, image);
-    checkNotEmpty(palette, image, o.transparent > 0 ? o.transparent : 1);
-    const space = matchingSpace(o, palette);
-    const paletteSpace = isPalette(palette) ? palette.colorSpace : colorSpaceName(space);
-    palette = held(palette);
-    const wasm = Module || await acquire();
-    checkAborted(o.signal);
-
-    if (isControlled(o)) {
-        const report = reporter(o);
-        const indexed = unpackIndices(await mapInSlices(wasm, image, {palette}, space, true, o.transparent, o, report, 0), original, paletteSpace);
-        report(1);
-        return indexed;
-    }
-
-    const result = unpackIndices(call(wasm, [image.data, palette], (imagePointer, palettePointer) => wasm._quantize_indices_with_palette(imagePointer, image.data.length, codes[image.format], palettePointer, palette.length, space, o.dither, o.ditherMethod, o.ditherSteps, o.width, o.transparent), undefined, image.premultiplied), original, paletteSpace);
-    return result;
-
-};
-
-// clustering.chooseFrom: validates everything before its first await (the palette is copied, so the caller may change it
-// at once), then runs the search in choose.js on this thread with the cuts above.
-const chooseFrom = async (name, clustering, palette, k, options) => {
-
-    const header = readHeader(clustering);
-    k = checkChoice(palette, k);
-    const entries = Uint8Array.from(palette);
-    const o = parseOptions(options, ['colorSpace', 'signal']);
-    needsWeights(header);
-    clustering = held(clustering);
+    const own = clusteringArgument(clustering);
+    const {bytes: entries, colorSpace} = paletteArgument(palette);
+    k = checkChoice(entries, k);
+    const o = parseOptions(options, chooseOptions);
+    requireWeights(own);
     checkAborted(o.signal);
 
     const pause = async () => {
         checkAborted(o.signal);
         if (o.signal) {await yieldNow(); checkAborted(o.signal);}
     };
+    const rgb = makePalette(entries, 'rgb');
     const indices = await choose({
-        cut: (size) => cutPalette(name, clustering, size, []),
-        swatches: () => cutSwatches(name, clustering, 1024, []),
-        snap: async (colours) => (await quantizeToIndicesWithPalette({data: colours, format: 'rgb'}, entries, {colorSpace: 'rgb'})).indices,
+        cut: async (size) => cutBytes(own, size),
+        swatches: async () => cutWeights(own, 1024),
+        snap: async (colours) => (await withPalette({data: colours, format: 'rgb', width: colours.length / 3, height: 1}, rgb, undefined, true)).indices,
         pause,
     }, entries, k, colorSpaceName(o.colorSpace));
     indices.sort((x, y) => x - y);
     const chosen = new Uint8Array(3 * indices.length);
     indices.forEach((j, s) => chosen.set(entries.subarray(3 * j, 3 * j + 3), 3 * s));
-    return {indices, palette: markPalette(chosen, 'rgb')};
+    return {indices, palette: makePalette(chosen, colorSpace)};
 
 };
-
-// The methods on Clustering (shared.js) run through these. Only this entry fills the slot, so the methods need it loaded.
-setEngine({cut: cutPalette, cutSwatches, info: readInfo, quantizeFromClustering, quantizeToIndicesFromClustering, chooseFrom});
