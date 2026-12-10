@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agglomerative-clustering 5.0: a review of the whole API</title>
+<style>
+  :root {
+    --bg: #fbfaf8; --fg: #1d1d1f; --muted: #6b6b70; --line: #e6e3de; --card: #ffffff;
+    --accent: #4b47c9; --accent-soft: #ecebfb; --good: #1f7a4d; --good-soft: #e3f4ea;
+    --warn: #9a5b00; --warn-soft: #fdf0d9; --grey-soft: #efede9;
+    --code-bg: #1e1e2a; --code-fg: #e7e7ef; --tk: #c3a6ff; --ts: #a5e3a1; --tc: #7f849c; --tn: #ffcb8b; --tf: #8cc8ff; --tt: #f5a3c7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141418; --fg: #ececf1; --muted: #9a9aa5; --line: #2c2c34; --card: #1c1c22;
+      --accent: #a9a6ff; --accent-soft: #26254a; --good: #7fd6a4; --good-soft: #17301f;
+      --warn: #f0c070; --warn-soft: #33270f; --grey-soft: #25252c; --code-bg: #0f0f15;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 56px 28px 96px; }
+  h1 { font-size: 38px; line-height: 1.15; letter-spacing: -0.02em; margin: 8px 0 12px; }
+  h2 { font-size: 26px; letter-spacing: -0.01em; margin: 64px 0 8px; }
+  h3 { font-size: 18px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; }
+  .eyebrow { text-transform: uppercase; letter-spacing: 0.12em; font-size: 12px; font-weight: 600; color: var(--accent); }
+  .lede { font-size: 19px; color: var(--muted); max-width: 820px; }
+  .section-lede { color: var(--muted); max-width: 860px; margin-bottom: 22px; }
+  code { font: 0.9em/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  p code, li code, td code { background: color-mix(in srgb, var(--line) 60%, transparent); padding: 1px 5px; border-radius: 4px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 12px 14px; margin: 0 0 10px; font-size: 13px; line-height: 1.55; }
+  pre code { font-size: 12.8px; background: none; padding: 0; }
+  .tk { color: var(--tk); } .ts { color: var(--ts); } .tc { color: var(--tc); font-style: italic; } .tn { color: var(--tn); } .tf { color: var(--tf); } .tt { color: var(--tt); }
+
+  .decided { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 22px; }
+  .decided > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+  .decided .n { font-size: 12px; font-weight: 700; color: var(--good); text-transform: uppercase; letter-spacing: 0.06em; }
+  .decided .n.open { color: var(--warn); }
+  .decided h3 { font-size: 16px; margin: 4px 0 4px; }
+  .decided p { font-size: 14px; color: var(--muted); margin: 0; }
+
+  .checks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .checks > div { background: var(--good-soft); border-radius: 12px; padding: 14px 16px; }
+  .checks .big { font-size: 24px; font-weight: 700; color: var(--good); }
+  .checks .small { font-size: 13.5px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; background: color-mix(in srgb, var(--line) 35%, var(--card)); }
+  tr:last-child td { border-bottom: none; }
+  table.libs { table-layout: fixed; }
+  table.libs th:nth-child(1) { width: 13%; } table.libs th:nth-child(2) { width: 24%; } table.libs th:nth-child(3) { width: 19%; }
+  table.libs th:nth-child(4) { width: 18%; } table.libs th:nth-child(5) { width: 17%; } table.libs th:nth-child(6) { width: 9%; }
+  table.libs td code { overflow-wrap: anywhere; }
+  td.lib { font-weight: 700; }
+  td.lib small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; white-space: normal; }
+  .scroll { overflow-x: auto; }
+  .like { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: var(--grey-soft); color: var(--muted); white-space: nowrap; }
+  .like.b { background: var(--accent-soft); color: var(--accent); }
+
+  .lessons { list-style: none; padding: 0; margin: 18px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .lessons li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 15px; }
+  .lessons li strong { display: block; margin-bottom: 4px; }
+
+  .spot { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; }
+  .spot.fix { border-left: 5px solid var(--accent); }
+  .spot.leave { border-left: 5px solid var(--line); }
+  .spot .top { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
+  .spot h3 { font-size: 19px; margin: 0; }
+  .verdict { font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 99px; }
+  .verdict.fix { background: var(--accent); color: #fff; }
+  .verdict.leave { background: var(--grey-soft); color: var(--muted); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 10px; }
+  .cols > div { min-width: 0; }
+  .cols .lab { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px; }
+  .meta { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; font-size: 14.5px; margin-top: 8px; }
+  .meta dt { color: var(--muted); font-weight: 600; }
+  .meta dd { margin: 0; }
+  .compact .spot { padding: 14px 18px; }
+  .compact .spot p { font-size: 14.5px; margin: 6px 0 0; }
+
+  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .summary > div { border-radius: 14px; padding: 18px 20px; }
+  .summary .a { background: var(--accent-soft); } .summary .g { background: var(--grey-soft); }
+  .summary ol, .summary ul { margin: 8px 0 0; padding-left: 20px; } .summary li { margin-bottom: 6px; }
+  .note { font-size: 13.5px; color: var(--muted); }
+  .foot { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
+  @media (max-width: 860px) {
+    .decided, .checks, .lessons, .cols, .summary { grid-template-columns: 1fr; }
+    h1 { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<div class="eyebrow">5.0 API · review of the whole surface · follows the B and C comparison</div>
+<h1>If we're changing the API, what else should change?</h1>
+<p class="lede">This review looks past the shape question at every input, option and result, and compares the library with eight other clustering and quantization libraries. It finds four sore spots worth fixing in 5.0 and several that look sore but should stay. It also records what you have decided so far and the results of the checks you asked for.</p>
+
+<div class="decided">
+  <div><div class="n">Decided</div><h3>1 · <code>quantize</code> merges</h3><p><code>quantize(image, number | palette)</code> replaces <code>quantizeWithPalette</code>, and the same for indices.</p></div>
+  <div><div class="n">Decided</div><h3>2 · <code>buildSwatches</code> goes</h3><p>It becomes <code>buildClustering</code> followed by a swatches cut.</p></div>
+  <div><div class="n">Decided</div><h3>4 · Deprecate in 4.x, remove in 5.0</h3><p>As stability.md asks. There's a catch about what the deprecations can point to: see "What 4.x can deprecate" below.</p></div>
+  <div><div class="n">Recommended, as you asked</div><h3>3 · The stored cutoff</h3><p>Add nothing. A number counts the transparent entry, and a palette gets one added after it, which is 4.x's behaviour. A GIF from a stored clustering cuts 255 and passes the cutoff from <code>getClusteringInfo()</code>. The alternatives add a third kind of <code>colors</code> or hidden state on palettes, all to save at most one colour on opaque images.</p></div>
+  <div><div class="n">Done</div><h3>5 · The JavaScript cut's checks</h3><p>All three passed (below). A differential test against the C++ cut belongs in the test suite once the cut ships.</p></div>
+  <div><div class="n open">Leaning</div><h3>Shape B</h3><p>Not yet settled. All the proposals below fit both B and C, and the page notes where they differ.</p></div>
+</div>
+
+<h2>The checks</h2>
+<p class="section-lede">These compare the port in <code>bench/spikes/api-5/cut.mjs</code> with the shipped WebAssembly cut, using <code>checks.mjs</code> → <code>results-checks.txt</code>.</p>
+<div class="checks">
+  <div><div class="big">0 / 815</div><div class="small"><strong>Large k on kodim14:</strong> mismatches across 815 cuts from k = 50,000, including every k around the three sizes where clusters share a colour. The full 55,117-colour cut takes 35 ms in JavaScript and 25 ms in WebAssembly.</div></div>
+  <div><div class="big">0 / 773,952</div><div class="small"><strong>Every bit flipped</strong> in the v3 fixture, with the checksum zeroed so the damage reaches the cut. The port rejects the same 645,044 cases and gives identical results on the other 128,908.</div></div>
+  <div><div class="big">0 / 386</div><div class="small"><strong>Version 2:</strong> every k on the v2 fixture. Swatches are refused the same way, since v2 has no weights.</div></div>
+</div>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>How other libraries do it</h2>
+<p class="section-lede">These are the libraries a user is most likely to know: four that build a hierarchy and four that quantize images. The comparison is drawn from their documented APIs; I didn't run them for this page.</p>
+<div class="scroll">
+<table class="libs">
+  <thead><tr><th>Library</th><th>Result of the expensive step</th><th>Re-cut at another k</th><th>Map with a fixed palette</th><th>Raw pixel input</th><th>Like</th></tr></thead>
+  <tbody>
+    <tr><td class="lib">SciPy<small>Python, hierarchy</small></td><td><code>Z = linkage(X, 'ward')</code>, a plain array of merges you can save with <code>np.save</code></td><td><code>fcluster(Z, k, 'maxclust')</code>, a function over the array</td><td>n/a</td><td>an array with its own shape</td><td><span class="like">C</span></td></tr>
+    <tr><td class="lib">R <code>hclust</code><small>statistics, hierarchy</small></td><td>a list tagged with class <code>"hclust"</code> (merges, heights, order)</td><td><code>cutree(hc, k = 5)</code>, a function over the tagged value</td><td>n/a</td><td>a distance matrix</td><td><span class="like">C</span></td></tr>
+    <tr><td class="lib">scikit-learn<small>Python, hierarchy</small></td><td>an estimator: <code>AgglomerativeClustering(n_clusters=k).fit(X)</code> stores <code>labels_</code>, <code>children_</code></td><td><strong>no:</strong> fit again (a <code>memory=</code> cache makes it cheaper), or switch to SciPy</td><td>n/a</td><td>an array</td><td><span class="like">neither</span></td></tr>
+    <tr><td class="lib">ml-hclust<small>JavaScript, hierarchy</small></td><td>a tree object from <code>agnes(data, { method: 'ward' })</code></td><td>methods on the tree: <code>tree.group(k)</code>, <code>tree.cut(h)</code></td><td>n/a</td><td>arrays of points</td><td><span class="like b">B</span></td></tr>
+    <tr><td class="lib">libimagequant<small>C / Rust, used by pngquant and sharp</small></td><td>a result object from <code>liq.quantize(&amp;mut image)</code>, holding the palette</td><td>no: quantize again</td><td>on the result: <code>res.remapped(&amp;mut image)</code>; fixed colours go on the image</td><td>an image object, <strong>width and height required</strong></td><td><span class="like b">B</span></td></tr>
+    <tr><td class="lib">image-q<small>JavaScript</small></td><td><code>await buildPalette([points], { colors })</code> returns a palette object</td><td>no</td><td><code>await applyPalette(points, palette, options)</code>, a function</td><td><code>PointContainer.fromUint8Array(data, w, h)</code>: <strong>dimensions required</strong></td><td><span class="like">C</span></td></tr>
+    <tr><td class="lib">Pillow<small>Python</small></td><td>an image, from <code>im.quantize(colors=k)</code></td><td>no</td><td><strong>the same call:</strong> <code>im.quantize(palette=other)</code></td><td>an image object</td><td><span class="like b">B</span></td></tr>
+    <tr><td class="lib">sharp<small>Node, via libimagequant</small></td><td>an encoded file: <code>.png({ palette: true, colors: 64 })</code></td><td>no</td><td>no</td><td><code>{ raw: { width, height, channels } }</code>: <strong>all required</strong></td><td><span class="like">neither</span></td></tr>
+  </tbody>
+</table>
+</div>
+<ul class="lessons">
+  <li><strong>Libraries with a tree let you keep it and cut it again.</strong> SciPy and R do it with plain data and functions, which is C's style, and ml-hclust with methods, which is B's. scikit-learn is the cautionary case: its estimator can't re-cut, and its users move to SciPy for exactly that. Both B and C keep this library's strength.</li>
+  <li><strong>R is C, almost exactly.</strong> An <code>hclust</code> is a plain list with a class tag, and <code>cutree</code> is a function over it, just as C has a tagged <code>Uint8Array</code> and <code>cutPalette</code>. That's a mature precedent, but in a language whose users expect generic functions. JavaScript users mostly reach for <code>value.method()</code>, as ml-hclust, libimagequant's bindings and the DOM do.</li>
+  <li><strong>Every image library asks for the image's dimensions.</strong> libimagequant, image-q and sharp's raw input all require width and height. None accepts a bare byte array and guesses its layout. This library is the exception (sore spot 1).</li>
+  <li><strong>Pillow supports decision 1.</strong> One <code>quantize</code> takes either a colour count or a palette. Its <code>kmeans=</code> option also adds refinement as a setting on that one call, which is a precedent if refinement is ever asked for.</li>
+</ul>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>Sore spots worth fixing in 5.0</h2>
+<p class="section-lede">Each item fixes something a user can get wrong today and removes a rule from the docs, without adding a concept. All four fit Shape B and Shape C alike.</p>
+
+<div class="spot fix">
+  <div class="top"><span class="verdict fix">fix</span><h3>1 · Raw pixels without their layout</h3></div>
+  <p>A bare <code>Uint8Array</code> is read as RGBA. Because RGB or grey bytes passed that way are silently misread, 4.x samples the bytes to guess. Since 4.0, bytes that look like RGB or grey are rejected (<code>bareLayout</code>, about 0.35 ms per call). Bare arrays also have no width, so dithering one needs a separate <code>width</code> option, with a rule that it must agree with the image's own width. Two spikes of measurement went into keeping the guess safe (<code>bench/spikes/bare-rgb</code>, <code>bare-grey</code>).</p>
+  <div class="cols">
+    <div><div class="lab">4.x</div>
+<pre><code class="js">// read as RGBA, unless it looks like RGB
+await quantize(bytes, 16);
+await quantize(bytes, 16, { dither: true, width: 640 });
+await quantize({ data, format: 'rgb', width }, 16);</code></pre></div>
+    <div><div class="lab">5.0</div>
+<pre><code class="js">// an ImageData, or a raw image with its layout and size
+await quantize(imageData, 16);
+await quantize({ data, format: 'rgba', width, height }, 16,
+  { dither: true });</code></pre></div>
+  </div>
+  <dl class="meta">
+    <dt>Removes</dt><dd>the layout guess and its sampling; the <code>width</code> option and its agreement rule; the bare-<code>Uint8Array</code> branch of <code>ImageResult</code>; and the "width is optional, except when dithering" footnote.</dd>
+    <dt>Costs</dt><dd>One line for callers who pass bare arrays, such as sharp users, who already have <code>info.width</code>. The check that rejects an encoded file stays, applied to <code>data</code>. This reopens the settled decision "A bare <code>Uint8Array</code> is RGBA".</dd>
+    <dt>Others</dt><dd>Every image library in the table requires the dimensions.</dd>
+  </dl>
+</div>
+
+<div class="spot fix">
+  <div class="top"><span class="verdict fix">fix</span><h3>2 · The colour space is said twice when mapping</h3></div>
+  <p>A <code>Palette</code> carries its colour space, and mapping uses it. But mapping also takes a <code>colorSpace</code> option that overrides it, so there are two ways to say one thing, with a precedence rule between them. The option's doc needs a sentence per function to say what the default is. In 5.0, with <code>quantize(image, k)</code> and <code>quantize(image, palette)</code> merged, the option would mean "the clustering space" for a number and "the matching space" for a palette.</p>
+  <div class="cols">
+    <div><div class="lab">4.x</div>
+<pre><code class="js">// two ways to map bytes in OKLab
+await quantizeWithPalette(image, bytes,
+  { colorSpace: 'oklab' });
+await quantizeWithPalette(image, new Palette(bytes, 'oklab'));</code></pre></div>
+    <div><div class="lab">5.0</div>
+<pre><code class="js">// the palette says where it matches; the option only chooses where to cluster
+await quantize(image, new Palette(bytes, 'oklab'));
+await quantize(image, 16, { colorSpace: 'oklab' });</code></pre></div>
+  </div>
+  <dl class="meta">
+    <dt>Removes</dt><dd>a precedence rule, and the double meaning in the merged <code>quantize</code>. <code>colorSpace</code> becomes a clustering option only.</dd>
+    <dt>Costs</dt><dd>Matching an OKLab palette in RGB needs <code>new Palette(bytes, 'rgb')</code>. In B that's <code>new Palette(palette.bytes, 'rgb')</code>; in C, <code>new Palette(palette, 'rgb')</code>.</dd>
+    <dt>Not this</dt><dd><code>chooseFrom</code>'s <code>colorSpace</code> stays. It is the space the search scores in, measured to default to RGB (the 3.8 design), which is a different question from matching.</dd>
+  </dl>
+</div>
+
+<div class="spot fix">
+  <div class="top"><span class="verdict fix">fix</span><h3>3 · Two palettes in an indexed result</h3></div>
+  <p><code>IndexedImage</code> has <code>palette</code> (every entry, including the transparent one, for encoders) and <code>colors</code> (without it, for mapping again). Passing <code>palette</code> back to a mapping function adds the transparent entry as a black colour. The docs warn about it in two places, and inventory finding 9 lists it.</p>
+  <div class="cols">
+    <div><div class="lab">4.x</div>
+<pre><code class="js">const r = await quantizeToIndices(image, 256,
+  { transparent: true });
+// with the entry
+encodeGif(r.indices, r.palette, r.transparentIndex);
+// without it
+await quantizeToIndicesWithPalette(next, r.colors);</code></pre></div>
+    <div><div class="lab">5.0</div>
+<pre><code class="js">const r = await quantizeToIndices(image, 256,
+  { transparent: true });
+// one RGB triple per index
+encodeGif(r.indices, r.entries, r.transparentIndex);
+// the colours, a Palette
+await quantizeToIndices(next, r.palette);</code></pre></div>
+  </div>
+  <dl class="meta">
+    <dt>Removes</dt><dd>the trap. Each field is named for what it holds: <code>entries</code> is what <code>indices</code> point into, and <code>palette</code> is a palette like any other.</dd>
+    <dt>Costs</dt><dd><code>palette</code> changes meaning, which is the riskiest kind of rename. In B, old code that hands <code>r.palette</code> to an encoder now passes a <code>Palette</code> object instead of bytes. That's a type error in TypeScript and broken output or an error in JavaScript, so it shows up on the first run. In C the old code would silently lose the transparent entry, so C would need new names for both fields rather than reusing <code>palette</code>.</dd>
+  </dl>
+</div>
+
+<div class="spot fix">
+  <div class="top"><span class="verdict fix">fix</span><h3>4 · <code>init</code> settles at different times</h3></div>
+  <p>The main entry's <code>init</code> resolves once the module has loaded, or rejects. The worker entry's <code>init</code> and <code>worker.init</code> only record the options and resolve at once, so a module that can't load fails on the next call instead. Code that does <code>await init()</code> to surface load errors works on one entry and silently not on the other (inventory finding 6).</p>
+  <dl class="meta">
+    <dt>5.0</dt><dd>Every <code>init</code> resolves when the module is loaded and ready, and rejects with <code>wasm-load-failed</code> or <code>worker-failed</code> if it can't be. Calls still don't need it, because loading stays lazy.</dd>
+    <dt>Costs</dt><dd>An <code>init()</code> left unawaited in the worker entry may now reject unhandled. That's one line in the migration notes.</dd>
+  </dl>
+</div>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>Looks sore, but should stay</h2>
+<p class="section-lede">These came up and were checked. Each is either settled with evidence or cheaper to keep than to change.</p>
+<div class="compact">
+  <div class="spot leave"><div class="top"><span class="verdict leave">leave</span><h3><code>transparent</code> and <code>alpha</code> can't be given together</h3></div>
+    <p>This is one rule with a clear error. Folding the cutoff into <code>alpha</code> (<code>alpha: { cutoff: 128 }</code>) would make the bad combination impossible to write, but <code>transparent</code> also controls the indexed output's transparent entry, so the fold would split one setting across two options. The settled reason, "the same palette everywhere", still holds.</p></div>
+  <div class="spot leave"><div class="top"><span class="verdict leave">leave</span><h3><code>mse[k - 1]</code> is indexed from zero</h3></div>
+    <p>It's an off-by-one waiting to happen, but these arrays exist for charts and searches, where a plain array is right. SciPy's merge heights are indexed the same way. A doc example covers it.</p></div>
+  <div class="spot leave"><div class="top"><span class="verdict leave">leave</span><h3>Five forms of <code>dither</code></h3></div>
+    <p><code>false</code>, <code>true</code>, a strength, a name and an object are the settled option-shape convention: plain values are shorthands for the object. Each form reads clearly on its own.</p></div>
+  <div class="spot leave"><div class="top"><span class="verdict leave">leave</span><h3>Five exported lists of names</h3></div>
+    <p><code>colorSpaces</code>, <code>imageFormats</code> and the rest are a settled convention, they're cheap, and they make UI pickers trivial.</p></div>
+  <div class="spot leave"><div class="top"><span class="verdict leave">leave</span><h3><code>precision</code> as a name</h3></div>
+    <p>"Bits per channel" is accurate and documented. libimagequant's nearest equivalent, <code>posterization</code>, counts the other way, so there's no better shared name to borrow.</p></div>
+  <div class="spot leave"><div class="top"><span class="verdict leave">leave</span><h3>One image per clustering</h3></div>
+    <p>libimagequant's histogram and image-q's array input build one palette from many images. It was declined before, and no one has asked since. Both shapes leave room to add it as an engine input, and this review doesn't propose it.</p></div>
+</div>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>What 4.x can deprecate</h2>
+<p class="section-lede">Decision 4 brings a catch. A <code>@deprecated</code> tag should point to what to use instead, but 4.x isn't getting new API. So some 4.x deprecations can only point to 5.0.</p>
+<div class="scroll">
+<table>
+  <thead><tr><th>Removed in 5.0</th><th>Replacement already in 4.x?</th><th>What the 4.x tag can say</th></tr></thead>
+  <tbody>
+    <tr><td><code>buildSwatches</code></td><td>Yes: <code>(await buildClustering(image)).getSwatches(k)</code></td><td>"Use buildClustering, then getSwatches(k)."</td></tr>
+    <tr><td><code>worker.cluster</code>, both handle types, <code>release</code></td><td>Partly: <code>worker.buildClustering</code> plus <code>worker.quantizeWithPalette</code> works today, at the re-send cost above</td><td>"Use worker.buildClustering and pass the image to each call."</td></tr>
+    <tr><td><code>quantizeWithPalette</code>, <code>quantizeToIndicesWithPalette</code></td><td>No: <code>quantize(image, palette)</code> doesn't exist in 4.x</td><td>Only "becomes quantize(image, palette) in 5.0", which can't be acted on yet</td></tr>
+    <tr><td>Bare <code>Uint8Array</code> images, the <code>width</code> option</td><td>Yes: <code>{ data, format: 'rgba', width, height }</code> works today</td><td>"Pass { data, format, width, height }."</td></tr>
+    <tr><td><code>colorSpace</code> on mapping</td><td>Yes: <code>new Palette(bytes, space)</code></td><td>"Give the palette its colour space."</td></tr>
+    <tr><td>The <code>Clustering</code> methods, tagged-array palettes (if B)</td><td>No</td><td>Nothing useful. The change is the class itself, so this goes in the migration notes, not a tag.</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note" style="margin-top:12px">Four of the six can be deprecated with a working replacement and no new API. For the merged <code>quantize</code>, the narrowest exception would be accepting a palette in 4.x's <code>quantize</code>, which is additive. That's your call, since it is new API in 4.x.</p>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>Summary</h2>
+<div class="summary">
+  <div class="a"><h3>Proposed for 5.0, beyond B or C</h3>
+    <ol>
+      <li>Images carry their layout and size; bare arrays and the <code>width</code> option go.</li>
+      <li>A palette says where it matches; <code>colorSpace</code> becomes a clustering option only.</li>
+      <li><code>IndexedImage</code> gets <code>entries</code> for encoders and <code>palette</code> for mapping again.</li>
+      <li>Every <code>init</code> settles when the module is ready.</li>
+    </ol>
+  </div>
+  <div class="g"><h3>Next, if you agree</h3>
+    <ul>
+      <li>Settle B or C. If you'd like more evidence first, the cold-read user test on <code>palette.bytes</code> against bare palettes is the one that would help.</li>
+      <li>Decisions 1 to 4 are now recorded in a ROADMAP "5.0" section and in PRINCIPLES "Settled decisions", worded to hold for either shape. The four proposals are listed there as undecided.</li>
+      <li>Then write the 5.0 spec, and review it with the three stewards, <code>user-advocate</code> and a cold-read user.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="foot">
+  Sources:
+  <ul>
+    <li><code>src/index.d.ts</code> and <code>docs/api.md</code> for the 4.x surface;</li>
+    <li><code>docs/superpowers/specs/2026-12-08-5-0-api-inventory.md</code>;</li>
+    <li><code>bench/spikes/api-5/checks.mjs</code> → <code>results-checks.txt</code>;</li>
+    <li>the 3.8 design (<code>2026-11-24-3-8-and-4-0-design.md</code>) for <code>chooseFrom</code>'s scoring space.</li>
+  </ul>
+  The other libraries are described from their documented APIs: SciPy <code>scipy.cluster.hierarchy</code>, R <code>stats::hclust</code>, scikit-learn <code>AgglomerativeClustering</code>, ml-hclust, libimagequant (the <code>imagequant</code> Rust crate), image-q, Pillow <code>Image.quantize</code> and sharp. Not reviewed by the stewards yet.
+</div>
+
+</main>
+<script>
+const kw = /^(const|let|await|async|new|import|from|export|class|static|readonly|function|return|interface|extends|using|of|if|else)$/;
+for (const el of document.querySelectorAll('pre code')) {
+  const src = el.textContent;
+  const re = /(\/\/[^\n]*)|('[^'\n]*')|(\b\d[\d,.]*\b)|([A-Za-z_$][\w$]*)(?=\s*[(<])|([A-Za-z_$][\w$]*)/g;
+  let out = '', last = 0, m;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  while ((m = re.exec(src))) {
+    out += esc(src.slice(last, m.index));
+    const t = esc(m[0]);
+    if (m[1]) out += `<span class="tc">${t}</span>`;
+    else if (m[2]) out += `<span class="ts">${t}</span>`;
+    else if (m[3]) out += `<span class="tn">${t}</span>`;
+    else if (kw.test(m[0])) out += `<span class="tk">${t}</span>`;
+    else if (m[4]) out += `<span class="tf">${t}</span>`;
+    else if (/^[A-Z]/.test(m[0])) out += `<span class="tt">${t}</span>`;
+    else out += t;
+    last = re.lastIndex;
+  }
+  el.innerHTML = out + esc(src.slice(last));
+}
+</script>
+</body>
+</html>

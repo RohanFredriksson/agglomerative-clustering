@@ -110,4 +110,6 @@ These were argued through and decided. Reopen one only with new evidence, and on
 - **Done in 4.0 part 1** (ROADMAP "4.0"): premultiplied alpha (`premultiplied: true`), with `RawImage` as a union split by `format` and unknown image keys rejected; narrowed result types. Straight output from a premultiplied source is a recipe, not an option (decided 2026-11-25).
 - **Done in 4.0 part 2** (ROADMAP "4.0"): Node 20 dropped; `transparent: true` or a cutoff throwing on formats without alpha; the `get…` names of the functions that cluster an image and the `…FromClustering` functions removed; the bare-image warnings (`rgb-as-rgba`, `gray-as-rgba`) became `invalid-argument` errors.
 
+- **Decided for 5.0** (by the maintainer on 2026-12-10; ROADMAP "5.0"): `quantize` and `quantizeToIndices` take a colour count or a palette, replacing the `…WithPalette` functions (this ends "`…WithPalette` stays" above with 5.0); `buildSwatches` is removed; a palette passed to `quantizeToIndices` gets the transparent entry after it, while a count includes it; and what 5.0 removes is `@deprecated` in 4.x first, with no new API in 4.x. The shape of `Palette` and `Clustering` in 5.0 is still open.
+
 When the maintainer settles a new question, it is added here, or to the ROADMAP if it is a plan or a deferral, in the same change.
