@@ -148,14 +148,21 @@ Changes that would break code written against 3.x wait here for the next major v
 
 A 5.0 redesign of the API's structure is being worked out (2026-12-08 to 2026-12-10): the 4.x inventory (`docs/superpowers/specs/2026-12-08-5-0-api-inventory.md`), the pitch and its review by the three stewards and `user-advocate` (`2026-12-10-5-0-api-shapes.html`), the comparison of the two remaining shapes (`2026-12-10-5-0-b-and-c.html`) and a review of the whole surface (`2026-12-10-5-0-api-review.html`). Spikes: `bench/spikes/api-5/`. No spec yet. What is decided so far (by the maintainer, 2026-12-10):
 
-- **Engines and values.** The calls that cluster, map or search are the same on the main entry and on a worker (no handles), and cuts of a clustering are synchronous and run in JavaScript on any thread. Which shape the values take is open: Shape B (`Clustering` and `Palette` as classes, cuts as methods, `palette.bytes`) or Shape C (tagged `Uint8Array`s as in 4.x, cuts as functions). The maintainer leans to B.
+- **Shape B: values and engines.** `Clustering` and `Palette` become classes with their own fields (`.bytes`, `colorSpace`; a clustering's `maxColors`, a palette's `size`), built from bytes or from their structured clone, with the cuts as synchronous methods (`getPalette`, `getSwatches`, `getClusteringInfo`) that run in JavaScript on any thread; `toJSON` on a clustering throws, pointing at `.bytes`. The calls that cluster, map or search (`buildClustering`, `buildPalette`, `quantize`, `quantizeToIndices`, `chooseFrom`) are the same on the main entry and on a worker, with no handles. Chosen by the maintainer on 2026-12-10 over Shape C (tagged `Uint8Array`s with cut functions; `2026-12-10-5-0-b-and-c.html`).
 - **`quantize` merges with `quantizeWithPalette`**, and `quantizeToIndices` with `quantizeToIndicesWithPalette`: `quantize(image, number | palette, options?)`. This reverses the 4.0 name table's "`…WithPalette` stays" (PRINCIPLES "Settled decisions").
 - **`buildSwatches` is removed**: `buildClustering` and then a swatches cut.
 - **The transparent entry:** a number counts it, as in 4.x; a palette is used as given, with the entry added after it (4.x's `…WithPalette` behaviour). Nothing records a cutoff on a palette; a stored clustering's cutoff is read from its info. A GIF from a stored clustering cuts 255.
 - **Deprecated in 4.x, removed in 5.0** (stability.md), with no new API in 4.x. Names whose replacement already works in 4.x get `@deprecated` pointing to it; those whose replacement exists only in 5.0 can only point there (the API review's table "What 4.x can deprecate").
 - **The JavaScript cut is checked** before 5.0 relies on it: it matches the WebAssembly cut on kodim14 at very large k, on every bit flip of the v3 fixture and on the v2 fixture (`bench/spikes/api-5/results-checks.txt`). A differential test against the C++ cut goes into the test suite with it.
 
-Proposed by the API review and not yet decided: images always carry their layout and size (no bare `Uint8Array`, no `width` option); `colorSpace` becomes a clustering option only (a palette says where it matches); `IndexedImage` gets `entries` for encoders and `palette` for mapping again; every `init` settles when the module is ready.
+Also decided (the API review's four fixes, by the maintainer on 2026-12-10):
+
+- **An image says its layout and size:** `{ data, format, width, height }` or an `ImageData`. A bare `Uint8Array` is an `invalid-argument` error, and the `width` option goes (dithering reads the image's width). This reverses "A bare `Uint8Array` is RGBA" (PRINCIPLES).
+- **`colorSpace` is a clustering option only.** Mapping matches in the palette's own space; `chooseFrom` keeps `colorSpace` as its scoring space.
+- **`IndexedImage` has `entries`** (every colour an encoder writes, the transparent entry included) **and `palette`** (a `Palette`, for mapping again).
+- **Every `init` call settles when the module is ready**, whichever call started the load.
+
+Open: whether a 4.x minor lets `quantize` and `quantizeToIndices` take a palette, so the `…WithPalette` deprecation points at a call that works in 4.x (the only removal without a 4.x replacement).
 
 ## Engineering, alongside the releases
 
