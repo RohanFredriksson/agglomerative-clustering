@@ -185,7 +185,6 @@ public:
     bool step(double budget_ms) {
         const bool timed = budget_ms < std::numeric_limits<double>::infinity();
         const double deadline = timed ? emscripten_get_now() + budget_ms : 0.0;
-        if (timed) {this->last_clock = deadline - budget_ms;}
         if (this->stage == Stage::scan && !this->scan(timed, deadline)) {return false;}
         if (this->stage == Stage::build && !this->build(timed, deadline)) {return false;}
         if (this->stage == Stage::chain && !this->merge_some(timed, deadline)) {return false;}
@@ -520,6 +519,8 @@ private:
         AgglomerativeClustering::WardGrid& grid = *this->grid;
         // A review of the grid's size left unfinished by the last slice comes first: nothing may query the grid during one.
         if (grid.reviewing() && !grid.reindex(timed, deadline)) {return false;}
+        // The stride adapts to the time merging takes, so the time spent before merging in this slice doesn't count.
+        if (timed) {this->last_clock = emscripten_get_now();}
         while (grid.size() > 1) {
 
             if (timed && --this->until_clock == 0 && this->clock_expired(deadline)) {return false;}

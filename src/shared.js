@@ -805,10 +805,10 @@ export const isPaletteArgument = (value) => isUint8Array(value) || isUint8Clampe
 //   transparent: false (default), true (cutoff 128) or a cutoff from 1 to 255: pixels with alpha below it are left out of clustering (and the rest count whole);
 //               indexed output also gives them their own entry, which counts towards k
 
+// The clustering options, which a call that only maps refuses with a hint.
+const clusteringSettings = ['precision', 'alpha', 'transparent'];
 // The settings of dither, which a caller may write as options of their own; naming one of these gets a pointer to the
 // object form.
-// The clustering options, which a call that maps with a palette refuses with a hint.
-const clusteringSettings = ['precision', 'alpha', 'transparent'];
 const ditherSettings = ['ditherMethod', 'ditherStrength', 'ditherSteps', 'method', 'strength', 'steps', 'mix'];
 
 export const parseOptions = (options, allowed, image) => {
