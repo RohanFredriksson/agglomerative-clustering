@@ -1,0 +1,2 @@
+node 768x512 buildClustering one-shot 130.2 ms, sliced 136.3 ms, 4.6%
+node 1920x1280 buildClustering one-shot 1172.8 ms, sliced 1198.8 ms, 2.2%

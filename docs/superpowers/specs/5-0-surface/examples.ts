@@ -69,7 +69,7 @@ export async function useCases() {
   // 13. Store a clustering and read it back
   await db.put('clustering', clustering.bytes);
   const back = new Clustering(await db.get('clustering'));
-  // JSON.stringify(clustering) throws: "store clustering.bytes"
+  // or as JSON, losslessly (base64 bytes): new Clustering(JSON.parse(JSON.stringify(clustering)))
 
   // 14. Store a palette with its colour space
   localStorage.palette = JSON.stringify(palette);

@@ -61,8 +61,9 @@ export class Palette {
 
 export class Clustering {
   // Checks the bytes (format v2 or v3, checksum, records) or throws invalid-clustering;
-  // a newer format version throws unsupported-version. Takes a structured clone too.
-  constructor(source: Uint8Array | { bytes: Uint8Array });
+  // a newer format version throws unsupported-version. Takes back a structured clone of
+  // a Clustering ({ bytes }) and toJSON()'s output.
+  constructor(source: Uint8Array | { bytes: Uint8Array } | SavedClustering);
 
   readonly bytes: Uint8Array;                       // what you store (a copy: changing it changes nothing)
   readonly formatVersion: number;                   // 2 or 3; v2 cuts palettes only
@@ -78,8 +79,16 @@ export class Clustering {
   getSwatches(k: number): Swatches;                 // needs v3
   getClusteringInfo(): ClusteringInfo;              // needs v3
 
-  // JSON.stringify(clustering) throws: store clustering.bytes instead.
-  toJSON(): never;
+  // Lossless, so JSON.stringify works (loggers, devtools, framework state) and the
+  // constructor takes it back. A third larger than bytes: store bytes where you can.
+  toJSON(): SavedClustering;
+}
+
+export interface SavedClustering {
+  formatVersion: number;
+  colorSpace: ColorSpace;
+  maxColors: number;
+  bytes: string;                                    // base64
 }
 
 // A palette to map with or choose from. A Clustering is not one (it isn't bytes).

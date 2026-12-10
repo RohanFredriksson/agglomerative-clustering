@@ -46,6 +46,31 @@ These were wrong or loose in our declarations, not design choices:
 | D6 | **`IndexedImage` must be narrowed** on `indexBits` even for k ≤ 256. | eink, node, senior | (a) keep; (b) overloads that return `Uint8Array` indices when the count is a literal ≤ 256 (types only) |
 | D7 | Names: `getClusteringInfo` on a `Clustering` repeats itself; `colors` vs `k` as the parameter name. | senior | (a) keep; (b) `clustering.getInfo()` |
 
+## Decisions (by the maintainer, 2026-12-10)
+
+The recommendation on each, taken:
+
+- **D1 keep:** a count includes the transparent entry, a palette gets it after its colours. The docs say it where `transparent` and `quantizeToIndices` are described, with the GIF example cutting 255.
+- **D2 keep fix 2:** no `colorSpace` when mapping. The docs teach `JSON.stringify(palette)` (or `bytes` with `colorSpace`) for storing a palette; `chooseFrom` keeps its own scoring space, default RGB (measured in 3.8).
+- **D3: measured first**, see below; not yet decided.
+- **D4 change:** `clustering.toJSON()` returns `{ formatVersion, colorSpace, maxColors, bytes }` with the bytes in base64, and the constructor takes it back (done in `../index.d.ts`).
+- **D5 keep:** `transfer` stays per worker, documented with the reuse trap.
+- **D6 keep:** narrow on `indexBits`.
+- **D7 keep:** `getClusteringInfo`, matching `ClusteringInfo`; `k` and `colors` as now.
+
+### D3: what slicing by default would cost on a browser main thread
+
+Each call one-shot (as today) and sliced (an unaborted `signal`), alternating, kodim23 scaled, headless Chromium 158 through `dist/` (`bench/spikes/api-5/slicing-default.mjs`; three runs: `results-slicing-default.txt`, `-2.txt`, and `-noprobe.txt` without the blocking probe):
+
+| Call | Sliced takes longer by | Longest block, one-shot | Longest block, sliced |
+|---|---|---|---|
+| `buildClustering`, 0.4 to 10.7 MP | 4% to 21% (about 10%) | 0.13 s to 3.6 s | 20 to 47 ms |
+| `buildClustering`, `precision: 6` | 2% to 14% | 41 to 293 ms | 10 to 23 ms |
+| `quantize(image, 16)` | 0% to 16% (about 11%) | 0.12 s to 3.7 s | 20 to 56 ms |
+| `quantize(image, palette)`, dithered or not | 1% to 8% | 5 to 622 ms | 5 to 36 ms |
+
+In Node, through `dist/`, the same clustering costs 2% to 5% more sliced (`results-slicing-node.txt`), as the earlier spikes found (`bench/spikes/slicing-build`, `slicing-mapping`). The browser's extra cost is the yield between slices: about 1 ms per 10 ms slice. A call that finishes in its first slice never yields.
+
 ## Requests, not for 5.0's shape
 
 Additive later, or recipes: clustering several frames into one palette (pixel, science: the guides stack frames into one image); hex output (react); the merge tree and cut by distance (science); the error of any palette on an image, to compare with k-means (science); Lloyd refinement (science; ROADMAP); packed 4-bit indices (eink); assigning `chooseFrom`'s picks to slots (eink); greyscale formats and row stride (senior); `Palette.equals` or a hash (wrapper); `onProgress` on `chooseFrom` (senior); a size estimate for a clustering (node, senior).
