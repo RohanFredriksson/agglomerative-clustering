@@ -1,17 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { buildClustering, buildPalette, quantize, quantizeToIndices, quantizeWithPalette, quantizeToIndicesWithPalette } from '../dist/index.mjs';
+import { buildClustering, buildPalette, quantize, quantizeToIndices } from '../dist/index.mjs';
 import { timeLimit } from './timeout.js';
+import { rgba, plain } from './image.js';
 
 const random = (seed) => () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 
 // An RGBA image with thousands of distinct colours (so clustering takes several slices) and every kind of alpha.
 const width = 128, height = 96;
-const image = new Uint8Array(width * height * 4);
+const pixels = new Uint8Array(width * height * 4);
 {
     const rnd = random(5);
     for (let p = 0; p < width * height; p++) {
         const x = p % width, y = Math.floor(p / width);
-        image.set([x * 1.5 + rnd() * 40, y * 2 + rnd() * 40, ((x * y) >> 2) + rnd() * 30, x % 11 === 0 ? 0 : x % 5 === 0 ? 100 : 255], p * 4);
+        pixels.set([x * 1.5 + rnd() * 40, y * 2 + rnd() * 40, ((x * y) >> 2) + rnd() * 30, x % 11 === 0 ? 0 : x % 5 === 0 ? 100 : 255], p * 4);
     }
 }
 
@@ -19,11 +20,14 @@ const image = new Uint8Array(width * height * 4);
 // are about 10 ms each, so the small image above can finish in as few as two on a fast runner.
 // (An integer generator: `random` above multiplies in floating point, loses precision and repeats, so its noise has only
 // about twelve thousand colours.)
-const busy = new Uint8Array(800 * 600 * 4);
+const busyPixels = new Uint8Array(800 * 600 * 4);
 {
     let seed = 11;
-    for (let i = 0; i < busy.length; i++) {busy[i] = i % 4 === 3 ? 255 : (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 24;}
+    for (let i = 0; i < busyPixels.length; i++) {busyPixels[i] = i % 4 === 3 ? 255 : (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 24;}
 }
+
+const image = rgba(pixels, width);
+const busy = rgba(busyPixels, 800);
 
 const progressOf = () => {
     const calls = [];
@@ -36,44 +40,43 @@ describe('a call with a signal or onProgress gives the same result as without', 
         const expected = await buildClustering(image);
         for (const options of [{ colorSpace: 'oklab' }, { precision: 6 }, { alpha: 'ignore' }, {}]) {
             const reference = await buildClustering(image, options);
-            expect(await buildClustering(image, { ...options, signal: new AbortController().signal })).toEqual(reference);
-            expect(await buildClustering(image, { ...options, onProgress: () => {} })).toEqual(reference);
+            expect(plain(await buildClustering(image, { ...options, signal: new AbortController().signal }))).toEqual(plain(reference));
+            expect(plain(await buildClustering(image, { ...options, onProgress: () => {} }))).toEqual(plain(reference));
         }
-        expect(await buildClustering(image, { onProgress: () => {} })).toEqual(expected);
+        expect(plain(await buildClustering(image, { onProgress: () => {} }))).toEqual(plain(expected));
     }, timeLimit(60000));
 
     it('getPalette, quantize and the indexed functions', async () => {
         const signal = new AbortController().signal;
-        expect(await buildPalette(image, 12, { signal })).toEqual(await buildPalette(image, 12));
-        for (const options of [{}, { colorSpace: 'oklab' }, { dither: true, width }, { precision: 6, dither: 0.5, width }]) {
-            expect(await quantize(image, 9, { ...options, signal })).toEqual(await quantize(image, 9, options));
-            expect(await quantizeToIndices(image, 9, { ...options, signal })).toEqual(await quantizeToIndices(image, 9, options));
-            expect(await quantizeToIndices(image, 9, { ...options, transparent: true, signal })).toEqual(await quantizeToIndices(image, 9, { ...options, transparent: true }));
+        expect(plain(await buildPalette(image, 12, { signal }))).toEqual(plain(await buildPalette(image, 12)));
+        for (const options of [{}, { colorSpace: 'oklab' }, { dither: true }, { precision: 6, dither: 0.5 }]) {
+            expect(plain(await quantize(image, 9, { ...options, signal }))).toEqual(plain(await quantize(image, 9, options)));
+            expect(plain(await quantizeToIndices(image, 9, { ...options, signal }))).toEqual(plain(await quantizeToIndices(image, 9, options)));
+            expect(plain(await quantizeToIndices(image, 9, { ...options, transparent: true, signal }))).toEqual(plain(await quantizeToIndices(image, 9, { ...options, transparent: true })));
         }
-        const imageData = new ImageData(new Uint8ClampedArray(image), width, height);
-        const rawResult = await quantize({ data: image, format: 'rgba', width, height }, 6, { signal });
+        const imageData = new ImageData(new Uint8ClampedArray(pixels), width, height);
+        const rawResult = await quantize(image, 6, { signal });
         expect(rawResult.width).toBe(width);
         expect((await quantize(imageData, 6, { signal })).data).toEqual((await quantize(imageData, 6)).data);
-        const rgb = { data: new Uint8Array(3 * 300).map((_, i) => (i * 37) & 255), format: 'rgb' };
-        expect(await buildPalette(rgb, 5, { signal })).toEqual(await buildPalette(rgb, 5));
+        const rgb = { data: new Uint8Array(3 * 300).map((_, i) => (i * 37) & 255), format: 'rgb', width: 300, height: 1 };
+        expect(plain(await buildPalette(rgb, 5, { signal }))).toEqual(plain(await buildPalette(rgb, 5)));
     }, timeLimit(60000));
 
     it('the functions that only map pixels', async () => {
-        const clustering = await buildClustering(image);
-        const palette = await buildPalette(image, 8);
+        const palette = (await buildClustering(image, { colorSpace: 'oklab' })).getPalette(8);
         const signal = new AbortController().signal;
-        expect(await clustering.quantize(image, 8, { signal })).toEqual(await clustering.quantize(image, 8));
-        expect(await quantizeWithPalette(image, palette, { signal })).toEqual(await quantizeWithPalette(image, palette));
-        expect(await clustering.quantizeToIndices(image, 8, { signal })).toEqual(await clustering.quantizeToIndices(image, 8));
-        expect(await quantizeToIndicesWithPalette(image, palette, { signal })).toEqual(await quantizeToIndicesWithPalette(image, palette));
+        expect(plain(await quantize(image, palette, { signal }))).toEqual(plain(await quantize(image, palette)));
+        expect(plain(await quantizeToIndices(image, palette, { signal }))).toEqual(plain(await quantizeToIndices(image, palette)));
+        expect(plain(await quantizeToIndices(image, palette, { signal, transparent: true }))).toEqual(plain(await quantizeToIndices(image, palette, { transparent: true })));
     });
 
     it('empty and fully transparent images', async () => {
         const signal = new AbortController().signal;
-        expect(await buildClustering(new Uint8Array(0), { signal })).toEqual(await buildClustering(new Uint8Array(0)));
-        const hidden = new Uint8Array(64);
-        expect(await buildClustering(hidden, { signal })).toEqual(await buildClustering(hidden));
-        expect(await quantizeToIndices(hidden, 4, { signal, transparent: true })).toEqual(await quantizeToIndices(hidden, 4, { transparent: true }));
+        const empty = rgba(new Uint8Array(0), 0, 0);
+        expect(plain(await buildClustering(empty, { signal }))).toEqual(plain(await buildClustering(empty)));
+        const hidden = rgba(new Uint8Array(64));
+        expect(plain(await buildClustering(hidden, { signal }))).toEqual(plain(await buildClustering(hidden)));
+        expect(plain(await quantizeToIndices(hidden, 4, { signal, transparent: true }))).toEqual(plain(await quantizeToIndices(hidden, 4, { transparent: true })));
     });
 
 });
@@ -94,19 +97,19 @@ describe('progress', () => {
             (onProgress) => buildPalette(image, 8, { onProgress }),
             (onProgress) => quantize(image, 8, { onProgress }),
             (onProgress) => quantizeToIndices(image, 8, { onProgress }),
-            (onProgress) => quantizeWithPalette(image, new Uint8Array([1, 2, 3]), { onProgress }),
-            (onProgress) => quantizeToIndicesWithPalette(image, new Uint8Array([1, 2, 3]), { onProgress }),
+            (onProgress) => quantize(image, new Uint8Array([1, 2, 3]), { onProgress }),
+            (onProgress) => quantizeToIndices(image, new Uint8Array([1, 2, 3]), { onProgress }),
         ]) {
             const { calls, onProgress } = progressOf();
             await run(onProgress);
             expect(calls[calls.length - 1]).toBe(1);
         }
-        expect((await quantizeWithPalette(image, new Uint8Array([1, 2, 3]), { signal: new AbortController().signal })).length).toBe(image.length);
+        expect((await quantize(image, new Uint8Array([1, 2, 3]), { signal: new AbortController().signal })).data.length).toBe(pixels.length);
     });
 
     it('lets an exception in the callback reject the call, leaving the module usable', async () => {
         await expect(buildClustering(image, { onProgress: () => {throw new Error('stop');} })).rejects.toThrow('stop');
-        expect(await buildPalette(image, 4)).toEqual(await buildPalette(image, 4, { onProgress: () => {} }));
+        expect(plain(await buildPalette(image, 4))).toEqual(plain(await buildPalette(image, 4, { onProgress: () => {} })));
     });
 
 });
@@ -124,7 +127,7 @@ describe('aborting', () => {
         const custom = new AbortController();
         custom.abort(reason);
         await expect(quantize(image, 4, { signal: custom.signal })).rejects.toBe(reason);
-        await expect(quantizeWithPalette(image, new Uint8Array(3), { signal: custom.signal })).rejects.toBe(reason);
+        await expect(quantize(image, new Uint8Array(3), { signal: custom.signal })).rejects.toBe(reason);
     });
 
     it('stops a running clustering between slices', async () => {
@@ -138,7 +141,7 @@ describe('aborting', () => {
         // It stopped after the slice in which it was aborted, not at the end.
         expect(calls).toBeLessThan(5);
         // Nothing is left behind: later calls work and give the same answers.
-        expect(await buildClustering(image, { signal: new AbortController().signal })).toEqual(await buildClustering(image));
+        expect(plain(await buildClustering(image, { signal: new AbortController().signal }))).toEqual(plain(await buildClustering(image)));
     });
 
     it('stops getPalette, quantize and quantizeToIndices too', async () => {

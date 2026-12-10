@@ -2,7 +2,7 @@
 // the result must be exactly one call's, for every dither method, format, output type and palette size. The images
 // are big enough that each case takes several slices, which the progress values below show.
 import { describe, it, expect } from 'vitest';
-import { buildClustering, quantize, quantizeToIndices, quantizeWithPalette, quantizeToIndicesWithPalette } from '../dist/index.mjs';
+import { buildClustering, quantize, quantizeToIndices, Palette } from '../dist/index.mjs';
 import { createWorker } from '../dist/worker.mjs';
 import { timeLimit } from './timeout.js';
 
@@ -40,7 +40,8 @@ const watch = () => {
 const same = (a, b) => {
     if (a.indices) {
         expect(Array.from(a.indices)).toEqual(Array.from(b.indices));
-        expect(Array.from(a.palette)).toEqual(Array.from(b.palette));
+        expect(a.entries).toEqual(b.entries);
+        expect(a.palette.toJSON()).toEqual(b.palette.toJSON());
         expect([a.transparentIndex, a.indexBits]).toEqual([b.transparentIndex, b.indexBits]);
     } else {
         const da = a.data ?? a, db = b.data ?? b;
@@ -62,14 +63,14 @@ describe('mapping in slices gives one call\'s result', () => {
     for (const [name, options] of methods) {
         it(`${name}: every mapping function, RGB and OKLab`, async () => {
             const clustering = await buildClustering(image, { precision: 6 });
-            const palette = await clustering.getPalette(48);
+            const palette = clustering.getPalette(48);
             const cases = [
-                [(o) => quantizeWithPalette(image, palette, { ...options, ...o })],
-                [(o) => quantizeWithPalette(image, palette, { ...options, colorSpace: 'oklab', ...o })],
-                [(o) => quantizeToIndicesWithPalette(image, palette, { ...options, transparent: true, ...o })],
-                [(o) => clustering.quantize(image, 40, { ...options, ...o })],
-                [(o) => clustering.quantizeToIndices(image, 40, { ...options, transparent: 200, ...o })],
-                [(o) => clustering.quantize(image, 24, { ...options, ...o })],
+                [(o) => quantize(image, palette, { ...options, ...o })],
+                [(o) => quantize(image, new Palette(palette, 'oklab'), { ...options, ...o })],
+                [(o) => quantizeToIndices(image, palette, { ...options, transparent: true, ...o })],
+                [(o) => quantize(image, clustering.getPalette(40), { ...options, ...o })],
+                [(o) => quantizeToIndices(image, clustering.getPalette(39), { ...options, transparent: 200, ...o })],
+                [(o) => quantize(image, clustering.getPalette(24), { ...options, ...o })],
             ];
             for (const [run] of cases) {
                 const progress = watch();
@@ -81,7 +82,7 @@ describe('mapping in slices gives one call\'s result', () => {
 
     it('takes several slices on these images (so the cases above test slicing)', async () => {
         const progress = watch();
-        await quantizeWithPalette(image, paletteOf(48, 2), { dither: 'atkinson', onProgress: progress.onProgress });
+        await quantize(image, paletteOf(48, 2), { dither: 'atkinson', onProgress: progress.onProgress });
         expect(progress.sliced()).toBe(true);
     });
 
@@ -101,27 +102,27 @@ describe('mapping in slices gives one call\'s result', () => {
         const palette = paletteOf(40, 5);
         for (const format of ['rgb', 'bgra', 'bgrx']) {
             const input = asFormat(image, format);
-            same(await quantizeWithPalette(input, palette, { dither: true, onProgress: () => {} }), await quantizeWithPalette(input, palette, { dither: true }));
-            same(await quantizeToIndicesWithPalette(input, palette, { dither: 'ordered', signal: new AbortController().signal }), await quantizeToIndicesWithPalette(input, palette, { dither: 'ordered' }));
+            same(await quantize(input, palette, { dither: true, onProgress: () => {} }), await quantize(input, palette, { dither: true }));
+            same(await quantizeToIndices(input, palette, { dither: 'ordered', signal: new AbortController().signal }), await quantizeToIndices(input, palette, { dither: 'ordered' }));
         }
         const imageData = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
-        const sliced = await quantizeWithPalette(imageData, palette, { dither: 'atkinson', onProgress: () => {} });
+        const sliced = await quantize(imageData, palette, { dither: 'atkinson', onProgress: () => {} });
         expect(sliced).toBeInstanceOf(ImageData);
-        same(sliced, await quantizeWithPalette(imageData, palette, { dither: 'atkinson' }));
+        same(sliced, await quantize(imageData, palette, { dither: 'atkinson' }));
     }, timeLimit(60_000));
 
     it('a palette over 1024 colours (the k-d tree), and an empty palette for a transparent image', async () => {
         const palette = paletteOf(3000, 7);
-        same(await quantizeWithPalette(image, palette, { dither: true, onProgress: () => {} }), await quantizeWithPalette(image, palette, { dither: true }));
-        same(await quantizeToIndicesWithPalette(image, palette, { onProgress: () => {} }), await quantizeToIndicesWithPalette(image, palette));
-        const clear = { data: new Uint8Array(64 * 64 * 4), format: 'rgba', width: 64 };
-        same(await quantizeToIndicesWithPalette(clear, new Uint8Array(0), { transparent: true, onProgress: () => {} }), await quantizeToIndicesWithPalette(clear, new Uint8Array(0), { transparent: true }));
+        same(await quantize(image, palette, { dither: true, onProgress: () => {} }), await quantize(image, palette, { dither: true }));
+        same(await quantizeToIndices(image, palette, { onProgress: () => {} }), await quantizeToIndices(image, palette));
+        const clear = { data: new Uint8Array(64 * 64 * 4), format: 'rgba', width: 64, height: 64 };
+        same(await quantizeToIndices(clear, new Uint8Array(0), { transparent: true, onProgress: () => {} }), await quantizeToIndices(clear, new Uint8Array(0), { transparent: true }));
     }, timeLimit(60_000));
 
-    it('without dithering, a large image passed without a width is sliced too (it may stop mid-row)', async () => {
-        const big = picture(2000, 1500, 9), bare = big.data;
+    it('without dithering, a large image is sliced too (it may stop mid-row)', async () => {
+        const big = picture(2000, 1500, 9);
         const palette = paletteOf(1000, 3), progress = watch();
-        same(await quantizeWithPalette(bare, palette, { onProgress: progress.onProgress }), await quantizeWithPalette(bare, palette));
+        same(await quantize(big, palette, { onProgress: progress.onProgress }), await quantize(big, palette));
         expect(progress.sliced()).toBe(true);
     }, timeLimit(60_000));
 
@@ -129,8 +130,8 @@ describe('mapping in slices gives one call\'s result', () => {
         const wide = picture(200000, 2, 17), palette = paletteOf(48, 6);
         for (const [, options] of methods) {
             for (const colorSpace of ['rgb', 'oklab']) {
-                const progress = watch();
-                same(await quantizeToIndicesWithPalette(wide, palette, { ...options, colorSpace, transparent: true, onProgress: progress.onProgress }), await quantizeToIndicesWithPalette(wide, palette, { ...options, colorSpace, transparent: true }));
+                const progress = watch(), inSpace = new Palette(palette, colorSpace);
+                same(await quantizeToIndices(wide, inSpace, { ...options, transparent: true, onProgress: progress.onProgress }), await quantizeToIndices(wide, inSpace, { ...options, transparent: true }));
                 expect(progress.sliced()).toBe(true);
             }
         }
@@ -138,7 +139,7 @@ describe('mapping in slices gives one call\'s result', () => {
 
     it('progress keeps rising past 4.3 million pixels (32-bit overflow before 3.7.2)', async () => {
         const big = picture(2400, 2000, 21), palette = paletteOf(16, 9), values = [];
-        await quantizeWithPalette(big, palette, { dither: 'ordered', onProgress: (v) => values.push(v) });
+        await quantize(big, palette, { dither: 'ordered', onProgress: (v) => values.push(v) });
         expect(values.at(-1)).toBe(1);
         // Reports are about every 10 ms; before the fix they stopped at 0.89 (4.29 of 4.8 million pixels) and jumped to 1.
         expect(values.at(-2)).toBeGreaterThan(0.95);
@@ -149,7 +150,7 @@ describe('mapping in slices gives one call\'s result', () => {
         for (const [w, h] of [[1, 3000], [3000, 1]]) {
             const tall = picture(w, h, 11);
             for (const [, options] of methods) {
-                same(await quantizeWithPalette(tall, palette, { ...options, onProgress: () => {} }), await quantizeWithPalette(tall, palette, options));
+                same(await quantize(tall, palette, { ...options, onProgress: () => {} }), await quantize(tall, palette, options));
             }
         }
     });
@@ -163,13 +164,12 @@ describe('aborting while mapping', () => {
 
     it('rejects with the signal\'s reason part way through, in every mapping function', async () => {
         const clustering = await buildClustering(big, { precision: 5 });
-        const palette = await clustering.getPalette(64);
+        const palette = clustering.getPalette(64);
         const calls = [
-            (o) => quantizeWithPalette(big, palette, { ...slow, ...o }),
-            (o) => quantizeToIndicesWithPalette(big, palette, { ...slow, ...o }),
-            (o) => clustering.quantize(big, 64, { ...slow, ...o }),
-            (o) => clustering.quantizeToIndices(big, 64, { ...slow, ...o }),
-            (o) => clustering.quantizeToIndices(big, 64, { ...slow, ...o }),
+            (o) => quantize(big, palette, { ...slow, ...o }),
+            (o) => quantizeToIndices(big, palette, { ...slow, ...o }),
+            (o) => quantizeToIndices(big, palette, { ...slow, transparent: true, ...o }),
+            (o) => quantize(big, new Palette(palette, 'oklab'), { ...slow, ...o }),
         ];
         for (const call of calls) {
             const controller = new AbortController(), reason = new Error('superseded');
@@ -185,10 +185,10 @@ describe('aborting while mapping', () => {
         const worker = createWorker();
         try {
             const palette = paletteOf(64, 8);
-            await worker.quantizeWithPalette(picture(8, 8), palette);   // started and loaded
+            await worker.quantize(picture(8, 8), palette);   // started and loaded
             const controller = new AbortController();
-            const cancelled = worker.quantizeWithPalette(big, palette, { ...slow, signal: controller.signal, onProgress: (v) => {if (v > 0) {controller.abort();}} });
-            const next = worker.quantizeWithPalette(picture(8, 8), palette);
+            const cancelled = worker.quantize(big, palette, { ...slow, signal: controller.signal, onProgress: (v) => {if (v > 0) {controller.abort();}} });
+            const next = worker.quantize(picture(8, 8), palette);
             await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
             const started = performance.now();
             await next;
@@ -199,17 +199,16 @@ describe('aborting while mapping', () => {
         }
     }, timeLimit(60_000));
 
-    it('in the worker entry\'s handle methods: progress, ImageData back as ImageData, and aborts part way', async () => {
+    it('in a worker: progress, ImageData back as ImageData, and aborts part way', async () => {
         const worker = createWorker();
         try {
             const imageData = new ImageData(new Uint8ClampedArray(big.data), big.width, big.height);
-            const handle = await worker.cluster(imageData, { precision: 5 });
-            const palette = paletteOf(64, 12);
+            const palette = (await worker.buildClustering(imageData, { precision: 5 })).getPalette(64);
             const calls = [
-                (o) => handle.quantize(64, { ...slow, ...o }),
-                (o) => handle.quantizeToIndices(64, { ...slow, ...o }),
-                (o) => handle.quantizeWithPalette(palette, { ...slow, ...o }),
-                (o) => handle.quantizeToIndicesWithPalette(palette, { ...slow, ...o }),
+                (o) => worker.quantize(imageData, palette, { ...slow, ...o }),
+                (o) => worker.quantizeToIndices(imageData, palette, { ...slow, ...o }),
+                (o) => worker.quantize(imageData, paletteOf(64, 12), { ...slow, ...o }),
+                (o) => worker.quantizeToIndices(imageData, paletteOf(64, 12), { ...slow, ...o }),
             ];
             const one = await calls[0]({});
             for (const [i, call] of calls.entries()) {
@@ -232,10 +231,10 @@ describe('aborting while mapping', () => {
 
     it('a small call with a signal finishes without giving up its turn', async () => {
         const palette = paletteOf(16, 1), small = picture(32, 32);
-        await quantizeWithPalette(small, palette);   // module loaded
+        await quantize(small, palette);   // module loaded
         let other = false;
         setImmediate(() => {other = true;});
-        await quantizeWithPalette(small, palette, { dither: true, signal: new AbortController().signal });
+        await quantize(small, palette, { dither: true, signal: new AbortController().signal });
         expect(other).toBe(false);
     });
 

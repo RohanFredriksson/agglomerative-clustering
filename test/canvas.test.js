@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildClustering, buildPalette, quantize, quantizeWithPalette } from '../dist/index.mjs';
+import { buildClustering, buildPalette, quantize, Clustering, Palette } from '../dist/index.mjs';
 
 // These tests cover the ImageData input path, which is polyfilled in test/setup.js
 // via the `canvas` package so it works in Node.js.
@@ -42,48 +42,46 @@ const solidRedImageData  = new ImageData(solidRedData,  2, 2);
 const twoColorImageData  = new ImageData(twoColorData,  2, 2);
 const threeColorImageData = new ImageData(threeColorData, 3, 1);
 
-describe('getClustering with ImageData', () => {
+describe('buildClustering with ImageData', () => {
 
-    it('accepts ImageData and returns a Uint8Array', async () => {
+    it('accepts ImageData and returns a Clustering', async () => {
         const result = await buildClustering(solidRedImageData);
-        expect(result).toBeInstanceOf(Uint8Array);
-        expect(result.length).toBeGreaterThan(0);
+        expect(result).toBeInstanceOf(Clustering);
+        expect(result.bytes.length).toBeGreaterThan(0);
     });
 
     it('returns 25 bytes for a solid image (1 unique color): 22-byte header + root colour', async () => {
         const result = await buildClustering(solidRedImageData);
-        expect(result.length).toBe(25);
+        expect(result.bytes.length).toBe(25);
     });
 
     it('returns 52 bytes for a 2-color image: header + root + one 21-byte merge, padded to 7 more than a multiple of 9', async () => {
         const result = await buildClustering(twoColorImageData);
-        expect(result.length).toBe(52);
+        expect(result.bytes.length).toBe(52);
     });
 
 });
 
-describe('getPalette with ImageData', () => {
+describe('buildPalette with ImageData', () => {
 
-    it('accepts ImageData and returns a Uint8Array', async () => {
+    it('accepts ImageData and returns a Palette', async () => {
         const result = await buildPalette(solidRedImageData, 1);
-        expect(result).toBeInstanceOf(Uint8Array);
+        expect(result).toBeInstanceOf(Palette);
     });
 
     it('returns 3 bytes for k = 1', async () => {
         const result = await buildPalette(solidRedImageData, 1);
-        expect(result.length).toBe(3);
+        expect(result.bytes.length).toBe(3);
     });
 
     it('returns the correct color for a solid red image', async () => {
         const result = await buildPalette(solidRedImageData, 1);
-        expect(result[0]).toBe(255); // R
-        expect(result[1]).toBe(0);   // G
-        expect(result[2]).toBe(0);   // B
+        expect(Array.from(result.bytes)).toEqual([255, 0, 0]);
     });
 
     it('returns k * 3 bytes when the image has enough unique colors', async () => {
         const result = await buildPalette(twoColorImageData, 2);
-        expect(result.length).toBe(6);
+        expect(result.bytes.length).toBe(6);
     });
 
 });
@@ -123,47 +121,24 @@ describe('quantize with ImageData', () => {
 
 });
 
-describe('Clustering.quantize with ImageData', () => {
-
-    it('ImageData in → ImageData out', async () => {
-        const clustering = await buildClustering(solidRedImageData);
-        const result = await clustering.quantize(solidRedImageData, 1);
-        expect(result).toBeInstanceOf(ImageData);
-    });
-
-    it('output preserves dimensions', async () => {
-        const clustering = await buildClustering(solidRedImageData);
-        const result = await clustering.quantize(solidRedImageData, 1);
-        expect(result.width).toBe(solidRedImageData.width);
-        expect(result.height).toBe(solidRedImageData.height);
-    });
-
-    it('output data is Uint8ClampedArray', async () => {
-        const clustering = await buildClustering(solidRedImageData);
-        const result = await clustering.quantize(solidRedImageData, 1);
-        expect(result.data).toBeInstanceOf(Uint8ClampedArray);
-    });
-
-});
-
-describe('quantizeWithPalette with ImageData', () => {
+describe('quantize with ImageData and a palette', () => {
 
     it('ImageData in → ImageData out', async () => {
         const palette = await buildPalette(solidRedImageData, 1);
-        const result = await quantizeWithPalette(solidRedImageData, palette);
+        const result = await quantize(solidRedImageData, palette);
         expect(result).toBeInstanceOf(ImageData);
     });
 
     it('output preserves dimensions', async () => {
         const palette = await buildPalette(solidRedImageData, 1);
-        const result = await quantizeWithPalette(solidRedImageData, palette);
+        const result = await quantize(solidRedImageData, palette);
         expect(result.width).toBe(solidRedImageData.width);
         expect(result.height).toBe(solidRedImageData.height);
     });
 
     it('output data is Uint8ClampedArray', async () => {
         const palette = await buildPalette(solidRedImageData, 1);
-        const result = await quantizeWithPalette(solidRedImageData, palette);
+        const result = await quantize(solidRedImageData, palette);
         expect(result.data).toBeInstanceOf(Uint8ClampedArray);
     });
 
@@ -202,7 +177,7 @@ describe('quantize deterministic result with ImageData', () => {
     });
 
     it('getPalette returns exactly {(5,0,0), (255,0,0)} for k=2', async () => {
-        const palette = await buildPalette(threeColorImageData, 2);
+        const { bytes: palette } = await buildPalette(threeColorImageData, 2);
         expect(palette.length).toBe(6);
         // palette order is non-deterministic (unordered_set), so check as a set
         const colors = new Set();
