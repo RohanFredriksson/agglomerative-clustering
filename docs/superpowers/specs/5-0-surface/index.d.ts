@@ -149,9 +149,12 @@ export type DitherOptions =
   | { method?: 'floyd-steinberg' | 'atkinson'; strength?: number; steps?: undefined }
   | { method: 'ordered'; strength?: number; steps?: DitherSteps };
 
+// On a browser's main thread every call runs in slices of about 10 ms, giving the page a
+// turn between them (about 3% more time; a call that fits in one slice never yields). In
+// a worker and in Node a call runs in one go unless it has a signal or onProgress.
 export interface ProgressOptions {
   signal?: AbortSignal;                             // rejects with signal.reason, like fetch
-  onProgress?: (fraction: number) => void;          // 0 to 1, never backwards; runs the call in slices
+  onProgress?: (fraction: number) => void;          // 0 to 1, never backwards
 }
 
 // Clustering: buildClustering, buildPalette, and quantize/quantizeToIndices with a count.

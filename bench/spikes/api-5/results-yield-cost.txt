@@ -1,0 +1,47 @@
+Chrome/158.0.0.0, 2026-12-10
+(This run, with 8 variants, is the one that isolates the clock. Its "clock reads" lines say 0 because the fake clock was still on when they were counted, fixed since; the counts are in results-yield-cost-before.txt and -after.txt.)
+1. One yield, alone (median of 5 rounds of 300)
+   channel        15 µs
+   reuse           4 µs
+   scheduler       3 µs
+   timeout      4145 µs
+   performance.now()   115 ns
+
+2. Sliced against one-shot (median of 5, alternating)
+   size        call                   one-shot   variant                       sliced   change  yields  per yield
+   768x512     buildClustering        clock reads in one sliced call (10 ms): 0
+   768x512     buildClustering          125.8 ms channel 10 ms                 140.7 ms   11.8%     13    1146 µs
+   768x512     buildClustering          125.8 ms reuse 10 ms                   140.8 ms   11.9%     13    1154 µs
+   768x512     buildClustering          125.8 ms scheduler 10 ms               139.0 ms   10.5%     14     943 µs
+   768x512     buildClustering          125.8 ms scheduler 16 ms               140.8 ms   11.9%      8    1875 µs
+   768x512     buildClustering          125.8 ms scheduler 25 ms               141.0 ms   12.1%      5    3040 µs
+   768x512     buildClustering          125.8 ms scheduler 50 ms               138.7 ms   10.3%      2    6450 µs
+   768x512     buildClustering          125.8 ms channel never                 137.2 ms    9.1%      0   11400 µs
+   768x512     buildClustering          125.8 ms channel never, fake clock     126.3 ms    0.4%      0     500 µs
+   768x512     quantize(image, 16)    clock reads in one sliced call (10 ms): 0
+   768x512     quantize(image, 16)      130.4 ms channel 10 ms                 146.0 ms   12.0%     13    1200 µs
+   768x512     quantize(image, 16)      130.4 ms reuse 10 ms                   153.2 ms   17.5%     14    1629 µs
+   768x512     quantize(image, 16)      130.4 ms scheduler 10 ms               144.5 ms   10.8%     14    1007 µs
+   768x512     quantize(image, 16)      130.4 ms scheduler 16 ms               148.0 ms   13.5%      9    1956 µs
+   768x512     quantize(image, 16)      130.4 ms scheduler 25 ms               145.9 ms   11.9%      5    3100 µs
+   768x512     quantize(image, 16)      130.4 ms scheduler 50 ms               142.7 ms    9.4%      2    6150 µs
+   768x512     quantize(image, 16)      130.4 ms channel never                 145.1 ms   11.3%      0   14700 µs
+   768x512     quantize(image, 16)      130.4 ms channel never, fake clock     133.6 ms    2.5%      0    3200 µs
+   1920x1280   buildClustering        clock reads in one sliced call (10 ms): 0
+   1920x1280   buildClustering         1100.0 ms channel 10 ms                1193.4 ms    8.5%    118     792 µs
+   1920x1280   buildClustering         1100.0 ms reuse 10 ms                  1177.2 ms    7.0%    119     649 µs
+   1920x1280   buildClustering         1100.0 ms scheduler 10 ms              1184.5 ms    7.7%    118     716 µs
+   1920x1280   buildClustering         1100.0 ms scheduler 16 ms              1180.4 ms    7.3%     75    1072 µs
+   1920x1280   buildClustering         1100.0 ms scheduler 25 ms              1176.5 ms    7.0%     49    1561 µs
+   1920x1280   buildClustering         1100.0 ms scheduler 50 ms              1197.0 ms    8.8%     24    4042 µs
+   1920x1280   buildClustering         1100.0 ms channel never                1180.0 ms    7.3%      0   80000 µs
+   1920x1280   buildClustering         1100.0 ms channel never, fake clock    1095.7 ms   -0.4%      0   -4300 µs
+   1920x1280   quantize(image, 16)    clock reads in one sliced call (10 ms): 0
+   1920x1280   quantize(image, 16)     1159.9 ms channel 10 ms                1312.4 ms   13.1%    126    1210 µs
+   1920x1280   quantize(image, 16)     1159.9 ms reuse 10 ms                  1272.8 ms    9.7%    123     918 µs
+   1920x1280   quantize(image, 16)     1159.9 ms scheduler 10 ms              1243.3 ms    7.2%    123     678 µs
+   1920x1280   quantize(image, 16)     1159.9 ms scheduler 16 ms              1285.9 ms   10.9%     77    1636 µs
+   1920x1280   quantize(image, 16)     1159.9 ms scheduler 25 ms              1291.3 ms   11.3%     50    2628 µs
+   1920x1280   quantize(image, 16)     1159.9 ms scheduler 50 ms              1250.1 ms    7.8%     24    3758 µs
+   1920x1280   quantize(image, 16)     1159.9 ms channel never                1255.9 ms    8.3%      0   96000 µs
+   1920x1280   quantize(image, 16)     1159.9 ms channel never, fake clock    1195.3 ms    3.1%      0   35400 µs

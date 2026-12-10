@@ -52,7 +52,7 @@ The recommendation on each, taken:
 
 - **D1 keep:** a count includes the transparent entry, a palette gets it after its colours. The docs say it where `transparent` and `quantizeToIndices` are described, with the GIF example cutting 255.
 - **D2 keep fix 2:** no `colorSpace` when mapping. The docs teach `JSON.stringify(palette)` (or `bytes` with `colorSpace`) for storing a palette; `chooseFrom` keeps its own scoring space, default RGB (measured in 3.8).
-- **D3: measured first**, see below; not yet decided.
+- **D3 change:** on a browser main thread every call slices (about 10 ms slices); workers and Node run in one go unless given `signal` or `onProgress`. Decided after the cost was brought down (below).
 - **D4 change:** `clustering.toJSON()` returns `{ formatVersion, colorSpace, maxColors, bytes }` with the bytes in base64, and the constructor takes it back (done in `../index.d.ts`).
 - **D5 keep:** `transfer` stays per worker, documented with the reuse trap.
 - **D6 keep:** narrow on `indexBits`.
@@ -74,3 +74,16 @@ In Node, through `dist/`, the same clustering costs 2% to 5% more sliced (`resul
 ## Requests, not for 5.0's shape
 
 Additive later, or recipes: clustering several frames into one palette (pixel, science: the guides stack frames into one image); hex output (react); the merge tree and cut by distance (science); the error of any palette on an image, to compare with k-means (science); Lloyd refinement (science; ROADMAP); packed 4-bit indices (eink); assigning `chooseFrom`'s picks to slots (eink); greyscale formats and row stride (senior); `Palette.equals` or a hash (wrapper); `onProgress` on `chooseFrom` (senior); a size estimate for a clustering (node, senior).
+
+### D3: bringing the cost down
+
+Yielding was not the cost: alone, a yield takes 3 µs (`scheduler.yield()`) to 13 µs (a new `MessageChannel`), and a sliced call that never yields (a slice of 10⁹ ms) cost as much as one that does. Replacing the clock the WebAssembly reads with one that does nothing removed nearly all of it (`bench/spikes/api-5/yield-cost.mjs`, `results-yield-cost.txt`). The merge loop read `performance.now()` every 4 iterations, 51,489 times on kodim23 and 345,361 at 2.5 MP, at about 0.2 µs each in Chromium. Reading it every 0.125 to 0.5 ms instead, with an adaptive stride (`clock_expired` in `src/clustering.cpp`), cuts the reads about 50-fold, keeps the longest slice where it was (`results-yield-cost-before.txt`, `-after.txt`), and leaves output unchanged. Side by side in one page (`clock-stride.mjs`, `results-clock-stride.txt`):
+
+| Call, kodim23 at 0.4 / 2.5 / 10.7 MP | Sliced, shipped | Sliced, adaptive |
+|---|---|---|
+| `buildClustering` | +13.6 / +9.5 / +9.6% | +2.7 / +4.7 / +6.2% |
+| `buildClustering`, `precision: 6` | +12.8 / +7.9 / +10.1% | +4.4 / +1.4 / +3.9% |
+| `quantize(image, 16)` | +12.1 / +13.6 / +6.5% | +4.1 / +2.7 / −0.6% |
+| `quantize(image, palette)`, dithered | −2.3 / +2.8 / +3.1% | +1.9 / +2.2 / +5.9% (mapping already read the clock rarely) |
+
+The change ships in 4.4.0 for every sliced call.
