@@ -1,0 +1,10 @@
+node v22.23.5; colours 1016501, bytes 21346531
+new Clustering(bytes) (header and checksum), ms 41.7
+clustering.bytes (a copy), ms 3.8
+k          JS palette   WASM palette   ratio   JS swatches   4.5.0 swatches   ratio
+16               0.01           0.00    4.21          0.01             4.51    0.00
+256              0.01           0.01    1.18          0.02             4.51    0.00
+4096             0.16           0.19    0.83          0.26             5.37    0.05
+65536            6.61           7.38    0.90         11.11            25.35    0.44
+262144          33.94          55.23    0.61         53.75           134.01    0.40
+1016501        117.22         220.39    0.53        209.73           540.63    0.39

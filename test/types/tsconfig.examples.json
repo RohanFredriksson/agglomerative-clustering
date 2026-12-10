@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": false,
+    "target": "es2022",
+    "lib": [
+      "es2023",
+      "dom",
+      "esnext.disposable"
+    ],
+    "types": [],
+    "module": "esnext",
+    "moduleResolution": "bundler"
+  },
+  "files": [
+    "../../docs/superpowers/specs/5-0-surface/examples.ts"
+  ]
+}
