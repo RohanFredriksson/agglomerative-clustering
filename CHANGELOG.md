@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.4.0 (unreleased)
+## 4.4.0
 
 ### Added
 - **`quantize` and `quantizeToIndices` take a palette where `k` goes.** `quantize(image, palette, options?)` maps to the palette, as `quantizeWithPalette` does, and `quantizeToIndices(image, palette, options?)` gives indices into it, as `quantizeToIndicesWithPalette` does: the same palettes (a `Palette`, a `Uint8Array`, `Uint8ClampedArray` or plain array of RGB bytes), options, errors and results, with the transparent entry added after the palette. A number is a colour count, as before. On the main entry, on a worker from `createWorker()` and in the shared worker. Nothing is clustered with a palette, so `precision`, `alpha` and (for `quantize`) `transparent` are `invalid-argument` errors there, now with a hint saying why (the same hint now comes with those options on `clustering.quantize` and the handles' mapping methods); in TypeScript they don't compile. This is the call 5.0 keeps, so code written to it needs no change for 5.0 (ROADMAP "5.0"). A second argument that is neither a number nor a palette gets the same `Invalid k` error as before, which now also says a palette is accepted, and the `out-of-memory` advice names `quantize(image, palette)`. No existing call changes what it returns.
