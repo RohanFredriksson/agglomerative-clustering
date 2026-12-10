@@ -1,72 +1,15 @@
 // Spike for the 5.0 API pitch (docs/superpowers/specs/2026-12-10-5-0-api-shapes.html): can a clustering be cut in plain
 // JavaScript, synchronously and without the WebAssembly module, giving the same palettes and weights as 4.x's
-// clustering.getPalette(k) and getSwatches(k)? A port of _get_palette_from_clustering and _get_palette_weights
-// (src/clustering.cpp), checked against dist/index.mjs on every k of several clusterings, and timed.
+// clustering.getPalette(k) and getSwatches(k)? The port (cut.mjs, of _get_palette_from_clustering and _get_palette_weights
+// in src/clustering.cpp) is checked against dist/index.mjs on every k of several clusterings, and timed.
 //
 //   node bench/spikes/api-5/js-cut.mjs > bench/spikes/api-5/results-js-cut.txt
 import { readFileSync } from 'node:fs';
 import { buildClustering, Clustering } from '../../../dist/index.mjs';
 
-const u32 = (b, at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
+import { cut as cutWith } from './cut.mjs';
 
-// Version 3 only (what 4.x writes). Returns { palette: Uint8Array, weights: Float64Array } or null for records that
-// don't fit together, as the C++ does.
-function cut(bytes, k) {
-    const header = bytes[2], record = bytes[3];
-    const empty = bytes.length < header + 3;
-    if (empty || k < 1) return { palette: new Uint8Array(0), weights: new Float64Array(0) };
-    const body = header;
-    const merges = Math.floor((bytes.length - header - 3) / record);
-    const splits = Math.min(k - 1, merges);
-    const key = (at) => (bytes[at] << 16) | (bytes[at + 1] << 8) | bytes[at + 2];
-
-    // Colours of the current clusters, in palette order, with a count of the clusters that have each.
-    const order = [key(body)];
-    const entries = new Map([[order[0], { slot: 0, clusters: 1 }]]);
-    const listed = (c) => { const e = entries.get(c); return e && e.clusters > 0 ? e : null; };
-    const colour = [key(body)];
-    const weight = [u32(bytes, 8)];
-
-    for (let i = 0; i < splits; i++) {
-        const at = body + 3 + record * i;
-        const parent = key(at), heavy = key(at + 3), light = key(at + 6);
-        const index = u32(bytes, at + 9), lightWeight = u32(bytes, at + 13);
-        if (index > i || colour[index] !== parent || lightWeight > weight[index]) return null;
-        weight[index] -= lightWeight; colour[index] = heavy;
-        weight.push(lightWeight); colour.push(light);
-
-        const found = listed(parent);
-        if (!found) return null;
-        const slot = found.slot;
-        const freed = --found.clusters === 0;
-        const heavier = listed(heavy);
-        if (heavier) {
-            heavier.clusters++;
-            if (freed) {
-                order.splice(slot, 1);
-                for (const e of entries.values()) if (e.clusters > 0 && e.slot > slot) e.slot--;
-            }
-        } else if (freed) {
-            order[slot] = heavy; entries.set(heavy, { slot, clusters: 1 });
-        } else {
-            entries.set(heavy, { slot: order.length, clusters: 1 }); order.push(heavy);
-        }
-        const lighter = listed(light);
-        if (lighter) lighter.clusters++;
-        else { entries.set(light, { slot: order.length, clusters: 1 }); order.push(light); }
-    }
-
-    const palette = new Uint8Array(order.length * 3);
-    order.forEach((c, j) => { palette[3 * j] = c >> 16; palette[3 * j + 1] = (c >> 8) & 255; palette[3 * j + 2] = c & 255; });
-    const pixels = 2 ** bytes[7] / (bytes[6] === 1 ? 255 : 1);
-    const weights = new Float64Array(order.length);
-    for (let id = 0; id < colour.length; id++) {
-        const e = entries.get(colour[id]);
-        if (!e || e.clusters === 0) return null;
-        weights[e.slot] += weight[id] * pixels;
-    }
-    return { palette, weights };
-}
+const cut = (bytes, k) => cutWith(bytes, k, { weights: true });
 
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 

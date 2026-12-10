@@ -1,24 +1,24 @@
 fixture v3.bin: 384 colours, 386 cuts compared, 0 mismatches
   k=16: js 0.003 ms, wasm getSwatches 0.009 ms
-  k=256: js 0.023 ms, wasm getSwatches 0.037 ms
-  k=384: js 0.037 ms, wasm getSwatches 0.045 ms
+  k=256: js 0.026 ms, wasm getSwatches 0.035 ms
+  k=384: js 0.040 ms, wasm getSwatches 0.045 ms
 gradient 512x512 rgb: 81281 colours, 698 cuts compared, 0 mismatches
-  k=16: js 0.002 ms, wasm getSwatches 0.251 ms
-  k=256: js 0.028 ms, wasm getSwatches 0.278 ms
-  k=81281: js 28.542 ms, wasm getSwatches 12.183 ms
+  k=16: js 0.002 ms, wasm getSwatches 0.291 ms
+  k=256: js 0.077 ms, wasm getSwatches 0.301 ms
+  k=81281: js 37.658 ms, wasm getSwatches 11.849 ms
 gradient 512x512 oklab: 81281 colours, 698 cuts compared, 0 mismatches
-  k=16: js 0.002 ms, wasm getSwatches 0.246 ms
-  k=256: js 0.035 ms, wasm getSwatches 0.274 ms
-  k=81281: js 35.463 ms, wasm getSwatches 21.659 ms
+  k=16: js 0.002 ms, wasm getSwatches 0.236 ms
+  k=256: js 0.035 ms, wasm getSwatches 0.266 ms
+  k=81281: js 35.937 ms, wasm getSwatches 17.385 ms
 lcg noise 512x512 rgb: 2441 colours, 607 cuts compared, 0 mismatches
-  k=16: js 0.002 ms, wasm getSwatches 0.009 ms
-  k=256: js 0.033 ms, wasm getSwatches 0.033 ms
-  k=2441: js 0.566 ms, wasm getSwatches 0.331 ms
+  k=16: js 0.002 ms, wasm getSwatches 0.008 ms
+  k=256: js 0.031 ms, wasm getSwatches 0.033 ms
+  k=2441: js 0.526 ms, wasm getSwatches 0.331 ms
 lcg noise 512x512 alpha: 6352 colours, 680 cuts compared, 0 mismatches
-  k=16: js 0.002 ms, wasm getSwatches 0.012 ms
-  k=256: js 0.033 ms, wasm getSwatches 0.038 ms
-  k=6352: js 1.499 ms, wasm getSwatches 1.088 ms
+  k=16: js 0.002 ms, wasm getSwatches 0.014 ms
+  k=256: js 0.029 ms, wasm getSwatches 0.036 ms
+  k=6352: js 1.382 ms, wasm getSwatches 0.962 ms
 lcg noise 512x512 precision 5: 2351 colours, 643 cuts compared, 0 mismatches
-  k=16: js 0.002 ms, wasm getSwatches 0.010 ms
-  k=256: js 0.027 ms, wasm getSwatches 0.032 ms
-  k=2351: js 0.459 ms, wasm getSwatches 0.318 ms
+  k=16: js 0.002 ms, wasm getSwatches 0.008 ms
+  k=256: js 0.031 ms, wasm getSwatches 0.033 ms
+  k=2351: js 0.519 ms, wasm getSwatches 0.322 ms

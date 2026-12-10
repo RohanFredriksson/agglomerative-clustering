@@ -1,0 +1,3 @@
+1. kodim14 large k: 55117 colours, 815 cuts from k = 50,000 (every 7th, all k within 15 of 50,271, 53,363 and 54,469, and the ends), 0 mismatches; full cut js 35.1 ms, wasm 25.0 ms
+2. bit flips on v3.bin (64496 bits x 6 k x palette/swatches): 773952 cases, 0 mismatches; both rejected 645044, both accepted with equal results 128908
+3. v2.bin: 384 colours, every k from 1 to 386: 0 palette mismatches; swatches (no weights in v2) handled alike: true
