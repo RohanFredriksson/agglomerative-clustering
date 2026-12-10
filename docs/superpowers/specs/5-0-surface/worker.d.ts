@@ -7,18 +7,8 @@ export {
   errorCodes, colorSpaces, imageFormats, alphaModes, ditherMethods, ditherSteps,
 } from 'agglomerative-clustering';
 export type * from 'agglomerative-clustering';
-import type * as main from 'agglomerative-clustering';
-import type { InitOptions } from 'agglomerative-clustering';
+import type { InitOptions, Engine } from 'agglomerative-clustering';
 
-// The seven engine calls, with the main entry's signatures.
-export interface Engine {
-  init(options?: InitOptions): Promise<void>;
-  buildClustering: typeof main.buildClustering;
-  buildPalette: typeof main.buildPalette;
-  quantize: typeof main.quantize;
-  quantizeToIndices: typeof main.quantizeToIndices;
-  chooseFrom: typeof main.chooseFrom;
-}
 
 export interface WorkerOptions {
   transfer?: boolean;                               // move image buffers instead of copying them
@@ -26,6 +16,7 @@ export interface WorkerOptions {
   script?: string | URL;                            // for bundlers that don't emit worker-thread.mjs
 }
 
+// Runs one call at a time, in order; a call aborted while it waits never starts.
 export interface AgglomerativeWorker extends Engine {
   terminate(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;           // await using worker = createWorker()

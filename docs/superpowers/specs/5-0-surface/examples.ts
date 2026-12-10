@@ -79,8 +79,9 @@ export async function useCases() {
   port.postMessage(palette);
   port.onmessage = (event) => {const received = new Palette(event.data); void received;};
 
-  // 16. The same calls in a worker; the cut stays on this thread, no round trip
-  await using worker = createWorker();
+  // 16. The same calls in a worker; the cut stays on this thread, no round trip.
+  // Not `await using`: the slider outlives this function, so the worker must too.
+  const worker = createWorker();
   const inWorker = await worker.buildClustering(imageData);
   slider.oninput = async () => show(await worker.quantize(imageData, inWorker.getPalette(+slider.value)));
 
@@ -112,6 +113,10 @@ export async function mistakes(clustering: Clustering, palette: Palette, pixels:
   await quantize(imageData, palette, { colorSpace: 'oklab' });
   // @ts-expect-error nothing is clustered with a palette
   await quantize(imageData, palette, { precision: 6 });
+  // @ts-expect-error not in a variable either
+  const tuned = { precision: 6 }; await quantize(imageData, palette, tuned);
+  // @ts-expect-error premultiplied needs alpha
+  await buildPalette({ data: pixels, format: 'rgb', width: 1, height: 1, premultiplied: true }, 4);
   // @ts-expect-error a clustering is not a palette
   await quantize(imageData, clustering);
   // @ts-expect-error buildSwatches is gone: buildClustering, then getSwatches(k)

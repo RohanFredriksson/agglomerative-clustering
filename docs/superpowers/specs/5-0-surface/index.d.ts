@@ -8,15 +8,23 @@
 
 export type ImageFormat = 'rgb' | 'rgba' | 'bgra' | 'rgbx' | 'bgrx';
 
-export interface RawImage<F extends ImageFormat = ImageFormat> {
+interface RawImageFields {
   data: Uint8Array | Uint8ClampedArray;
-  format: F;
   width: number;                                    // required (optional in 4.x)
   height: number;                                   // required (optional in 4.x)
-  // rgba/bgra only: colours multiplied by alpha (canvas surfaces, Electron, WebGL).
-  // true on a format without alpha is invalid-argument.
-  premultiplied?: F extends 'rgba' | 'bgra' ? boolean : false;
 }
+interface RawImageWithAlpha<F extends 'rgba' | 'bgra'> extends RawImageFields {
+  format: F;
+  premultiplied?: boolean;                          // colours multiplied by alpha (canvas, Electron, WebGL)
+}
+interface RawImageWithoutAlpha<F extends 'rgb' | 'rgbx' | 'bgrx'> extends RawImageFields {
+  format: F;
+  premultiplied?: false;                            // no alpha to multiply by
+}
+
+// One member per format, so premultiplied: true on 'rgb' doesn't compile.
+export type RawImage<F extends ImageFormat = ImageFormat> =
+  F extends 'rgba' | 'bgra' ? RawImageWithAlpha<F> : F extends 'rgb' | 'rgbx' | 'bgrx' ? RawImageWithoutAlpha<F> : never;
 
 // ImageData where the global exists (DOM lib or a canvas polyfill), else never.
 export type PlatformImageData = typeof globalThis extends { ImageData: { prototype: infer T } } ? T : never;
@@ -56,14 +64,19 @@ export class Clustering {
   // a newer format version throws unsupported-version. Takes a structured clone too.
   constructor(source: Uint8Array | { bytes: Uint8Array });
 
-  readonly bytes: Uint8Array;                       // what you store
+  readonly bytes: Uint8Array;                       // what you store (a copy: changing it changes nothing)
+  readonly formatVersion: number;                   // 2 or 3; v2 cuts palettes only
   readonly colorSpace: ColorSpace;
-  readonly maxColors: number;                       // the largest k it cuts to
+  readonly maxColors: number;                       // colours clustered (distinct, or groups below precision 8): the largest useful k
 
-  // Reads: synchronous, in JavaScript, on any thread; no WebAssembly needed.
-  getPalette(k: number): Palette;                   // at most k colours, in split order
-  getSwatches(k: number): Swatches;                 // needs a v3 clustering
-  getClusteringInfo(): ClusteringInfo;              // needs a v3 clustering
+  // Reads: synchronous, in JavaScript, on any thread; no WebAssembly needed. A cut
+  // takes microseconds at k = 16 and tens of ms at k = maxColors.
+  // k above maxColors gives all maxColors colours; k below 1 is invalid-argument.
+  // Colours come in split order: the palette for k + 1 is the one for k with one
+  // colour split in two, so entries keep their place as k grows (not sorted by share).
+  getPalette(k: number): Palette;
+  getSwatches(k: number): Swatches;                 // needs v3
+  getClusteringInfo(): ClusteringInfo;              // needs v3
 
   // JSON.stringify(clustering) throws: store clustering.bytes instead.
   toJSON(): never;
@@ -74,7 +87,8 @@ export type PaletteLike = Palette | Uint8Array | Uint8ClampedArray | readonly nu
 
 export interface Swatches {
   palette: Palette;
-  weights: Float64Array;                            // pixels per colour (alpha-weighted by default)
+  weights: Float64Array;                            // pixels per colour, in palette order (alpha-weighted
+                                                    // by default; pixels left out by transparent don't count)
   shares: Float64Array;                             // weights / total, summing to 1
 }
 
@@ -85,13 +99,17 @@ export interface ClusteringInfo {
   transparent: false | number;                      // the cutoff it was made with
   maxColors: number;
   totalWeight: number;
-  mse: Float64Array;                                // mse[k - 1]: mean squared error of the k-colour cut
-  explained: Float64Array;                          // share of the variance kept at each k
+  // Per k, indexed k - 1. Errors are per channel per pixel, in squared 8-bit RGB units
+  // (or squared OKLab units in an OKLab clustering), measured on the original colours.
+  mse: Float64Array;                                // mse[k - 1]: of the k-colour cut
+  explained: Float64Array;                          // 1 - mse[k - 1] / mse[0]: the variance kept
 }
 
 interface IndexedImageFields {
   // What an encoder writes: every colour, the transparent entry included (a GIF or
-  // palette PNG holds that entry in its palette).
+  // palette PNG holds that entry in its palette). indices index this. With a palette
+  // you gave, its colours come first, in your order, unchanged and not deduplicated,
+  // so index i is your colour i; the transparent entry, if any, is last.
   entries: Uint8Array;
   // The colours without the transparent entry, for mapping another image to the same
   // colours: quantizeToIndices(next, result.palette).
@@ -145,9 +163,14 @@ export interface IndexOptions {
   transparent?: boolean | number;                   // an entry for pixels below the cutoff
 }
 
+// The options with a palette: nothing is clustered, so the clustering options are
+// `never` here (a run-time error too), which also catches them in a variable.
+interface NoClusteringOptions { precision?: never; alpha?: never; colorSpace?: never }
+
 export type QuantizeOptions = ClusteringOptions & MappingOptions;
 export type QuantizeIndexOptions = QuantizeOptions & IndexOptions;
-export type MappingIndexOptions = MappingOptions & IndexOptions;
+export type PaletteOptions = MappingOptions & NoClusteringOptions & { transparent?: never };
+export type PaletteIndexOptions = MappingOptions & NoClusteringOptions & IndexOptions;
 
 export interface ChooseOptions {
   colorSpace?: ColorSpace;                          // the space the search scores in; default 'rgb'
@@ -159,7 +182,7 @@ export interface InitOptions {
 }
 
 // ─── Engine: the calls that cluster, map or search ───────────────────────────────────
-// The same seven on the main entry, on createWorker() workers and in the shared worker.
+// The same six on the main entry, on createWorker() workers and in the shared worker.
 
 // Loads the WebAssembly module (optional: every call loads it). Every call settles when
 // the module is ready, whichever call started the load; a failed load can be retried.
@@ -173,16 +196,26 @@ export function buildPalette(image: ImageLike, k: number, options?: ClusteringOp
 // A count clusters the image first; a palette is used as given (as in 4.4).
 // A number counts as colours; with a palette, precision, alpha and transparent are errors.
 export function quantize<I extends ImageLike>(image: I, k: number, options?: QuantizeOptions): Promise<ImageResult<I>>;
-export function quantize<I extends ImageLike>(image: I, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
-export function quantize<I extends ImageLike>(image: I, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
+export function quantize<I extends ImageLike>(image: I, palette: PaletteLike, options?: PaletteOptions): Promise<ImageResult<I>>;
+export function quantize<I extends ImageLike>(image: I, colors: number | PaletteLike, options?: PaletteOptions): Promise<ImageResult<I>>;
 
 // k counts the transparent entry (256 is a full GIF); a palette gets the entry added after it.
 export function quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
-export function quantizeToIndices(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
-export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
+export function quantizeToIndices(image: ImageLike, palette: PaletteLike, options?: PaletteIndexOptions): Promise<IndexedImage>;
+export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: PaletteIndexOptions): Promise<IndexedImage>;
 
 // The k entries of a fixed palette (threads, bricks, inks) that best represent the clustered image.
 export function chooseFrom(clustering: Clustering, palette: PaletteLike, k: number, options?: ChooseOptions): Promise<PaletteChoice>;
+
+// The six calls as one type, for code that takes either entry (a worker satisfies it).
+export interface Engine {
+  init(options?: InitOptions): Promise<void>;
+  buildClustering: typeof buildClustering;
+  buildPalette: typeof buildPalette;
+  quantize: typeof quantize;
+  quantizeToIndices: typeof quantizeToIndices;
+  chooseFrom: typeof chooseFrom;
+}
 
 // ─── Errors ──────────────────────────────────────────────────────────────────────────
 
@@ -193,6 +226,9 @@ export type ErrorCode =
 export type ErrorArgument =
   | 'image' | 'k' | 'clustering' | 'palette' | 'colorSpace' | 'options' | `options.${string}`;
 
+// A minor release may add an error code, an image format or another name to these
+// lists: switch over them with a default branch. An abort rejects with the signal's
+// reason (an AbortError by default), which is not a CodedError.
 export interface CodedError extends Error {
   code: ErrorCode;
   argument?: ErrorArgument;
