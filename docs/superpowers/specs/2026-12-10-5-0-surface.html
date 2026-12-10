@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agglomerative-clustering 5.0: the whole surface</title>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1b;--mute:#6b6862;--line:#e4e0d8;--card:#fff;--code:#16181d;--codefg:#d8dbe2;--acc:#2f6f5e;--kw:#c792ea;--str:#c3e88d;--com:#6b7385;--ty:#82aaff;--num:#f78c6c;--fn:#ffcb6b}
+@media (prefers-color-scheme:dark){:root{--bg:#121316;--fg:#e8e6e1;--mute:#9a968e;--line:#2a2c31;--card:#1a1c20;--acc:#7cc4ae}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:28px;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:20px;margin:44px 0 10px;padding-top:8px;border-top:1px solid var(--line)}
+p.lede{color:var(--mute);margin:0 0 20px;max-width:760px}
+nav{display:flex;flex-wrap:wrap;gap:6px 14px;margin:14px 0 6px;font-size:14px}nav a{color:var(--acc);text-decoration:none}nav a:hover{text-decoration:underline}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.stat b{display:block;font-size:22px}.stat span{color:var(--mute);font-size:13px}
+.decided{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:12px 0}
+.decided div{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:8px;padding:10px 12px;font-size:14px;min-width:0}
+figure.code{margin:14px 0;border-radius:10px;overflow:hidden;border:1px solid #23262d;background:var(--code)}
+figure.code figcaption{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#8b93a5;padding:8px 14px;border-bottom:1px solid #23262d;background:#1b1e24}
+pre{margin:0;padding:14px 16px;overflow-x:auto;color:var(--codefg);font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:2}
+.k{color:var(--kw)}.s{color:var(--str)}.c{color:var(--com);font-style:italic}.t{color:var(--ty)}.n{color:var(--num)}.f{color:var(--fn)}.c.sec{color:#a7b0c4;font-style:normal;font-weight:600}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}td:first-child{color:var(--mute);width:90px}
+.tablewrap{overflow-x:auto}.tablewrap table{min-width:760px}
+ul.same,ul.open{padding-left:20px}ul.same li,ul.open li{margin:6px 0}
+.note{color:var(--mute);font-size:13px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media (max-width:800px){.two{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>agglomerative-clustering 5.0: the whole surface</h1>
+<p class="lede">Everything a 5.0 user can import, as TypeScript declarations, with every decision so far: Shape B, <code>quantize</code> merged, <code>buildSwatches</code> dropped, and the four fixes (images carry their size, <code>colorSpace</code> for clustering only, <code>entries</code>/<code>palette</code> on indexed output, one meaning for <code>init</code>). A design snapshot, 2026-12-10; no 5.0 code exists yet. All three code blocks compile together under <code>tsc --strict</code>, and every <code>@ts-expect-error</code> line fails as it should.</p>
+<nav><a href="#main">Main entry</a><a href="#worker">Worker entry</a><a href="#examples">Twenty use cases</a><a href="#changes">What changed from 4.x</a><a href="#same">What stays</a><a href="#open">Open details</a></nav>
+<div class="stats">
+<div class="stat"><b>17</b><span>main-entry exports (4.x: 19)</span></div>
+<div class="stat"><b>19</b><span>worker-entry exports (4.x: 21)</span></div>
+<div class="stat"><b>7</b><span>engine calls, the same everywhere</span></div>
+<div class="stat"><b>0</b><span>handle types (4.x: 2, 19 methods)</span></div>
+<div class="stat"><b>3</b><span>cuts on <code>Clustering</code>, synchronous</span></div>
+</div>
+<div class="decided">
+<div><b>Values and engines.</b> <code>Palette</code> and <code>Clustering</code> are classes with their own fields; cuts are synchronous methods. Everything that does work is one of seven calls.</div>
+<div><b>One <code>quantize</code>.</b> A count clusters first, a palette is used as given. Shipped in 4.4.0.</div>
+<div><b>No <code>buildSwatches</code>.</b> <code>buildClustering</code>, then <code>getSwatches(k)</code>.</div>
+<div><b>Images say their size.</b> No bare arrays, no <code>width</code> option.</div>
+<div><b>A palette knows its space.</b> No <code>colorSpace</code> when mapping.</div>
+<div><b><code>entries</code> and <code>palette</code>.</b> One for encoders, one for mapping again.</div>
+</div>
+
+<h2 id="main">Main entry: <code>agglomerative-clustering</code></h2>
+<figure class="code"><figcaption>index.d.ts</figcaption><pre><code class="ts">// agglomerative-clustering 5.0 — main entry (&#x27;agglomerative-clustering&#x27;)
+// Shape B: values are classes with their own fields; the work is done by engine calls,
+// which are the same here and on a worker.
+
+// ─── Images ──────────────────────────────────────────────────────────────────────────
+// Every image says its layout and size. A bare Uint8Array is an invalid-argument error,
+// and there is no `width` option: dithering reads the image&#x27;s own width.
+
+export type ImageFormat = &#x27;rgb&#x27; | &#x27;rgba&#x27; | &#x27;bgra&#x27; | &#x27;rgbx&#x27; | &#x27;bgrx&#x27;;
+
+export interface RawImage&lt;F extends ImageFormat = ImageFormat&gt; {
+  data: Uint8Array | Uint8ClampedArray;
+  format: F;
+  width: number;                                    // required (optional in 4.x)
+  height: number;                                   // required (optional in 4.x)
+  // rgba/bgra only: colours multiplied by alpha (canvas surfaces, Electron, WebGL).
+  // true on a format without alpha is invalid-argument.
+  premultiplied?: F extends &#x27;rgba&#x27; | &#x27;bgra&#x27; ? boolean : false;
+}
+
+// ImageData where the global exists (DOM lib or a canvas polyfill), else never.
+export type PlatformImageData = typeof globalThis extends { ImageData: { prototype: infer T } } ? T : never;
+
+export type ImageLike = PlatformImageData | RawImage;
+
+// WebAssembly.Module where the global exists, else never (as in 4.x).
+export type WasmModule = typeof globalThis extends { WebAssembly: { Module: { prototype: infer M } } } ? M : never;
+
+// A mapped image comes back as the kind given: ImageData for ImageData; for a RawImage,
+// an object with its own keys (format, width, height, premultiplied) and a new data.
+export type ImageResult&lt;I extends ImageLike&gt; =
+  I extends RawImage ? Omit&lt;I, &#x27;data&#x27;&gt; &amp; { data: Uint8Array }
+  : I extends PlatformImageData ? PlatformImageData
+  : never;
+
+// ─── Values ──────────────────────────────────────────────────────────────────────────
+
+export type ColorSpace = &#x27;rgb&#x27; | &#x27;oklab&#x27;;
+
+export class Palette {
+  // bytes: flat RGB, a multiple of 3, each 0–255 (copied; nothing is coerced).
+  // colorSpace: where the colours were made and are matched; default &#x27;rgb&#x27;.
+  constructor(bytes: ArrayLike&lt;number&gt;, colorSpace?: ColorSpace);
+  // Takes back toJSON()&#x27;s output or a structured clone of a Palette (postMessage, IndexedDB).
+  constructor(saved: { bytes: ArrayLike&lt;number&gt;; colorSpace: ColorSpace });
+
+  readonly bytes: Uint8Array;                       // what an encoder takes
+  readonly colorSpace: ColorSpace;
+  readonly size: number;                            // number of colours: bytes.length / 3
+
+  toJSON(): { bytes: number[]; colorSpace: ColorSpace };
+}
+
+export class Clustering {
+  // Checks the bytes (format v2 or v3, checksum, records) or throws invalid-clustering;
+  // a newer format version throws unsupported-version. Takes a structured clone too.
+  constructor(source: Uint8Array | { bytes: Uint8Array });
+
+  readonly bytes: Uint8Array;                       // what you store
+  readonly colorSpace: ColorSpace;
+  readonly maxColors: number;                       // the largest k it cuts to
+
+  // Reads: synchronous, in JavaScript, on any thread; no WebAssembly needed.
+  getPalette(k: number): Palette;                   // at most k colours, in split order
+  getSwatches(k: number): Swatches;                 // needs a v3 clustering
+  getClusteringInfo(): ClusteringInfo;              // needs a v3 clustering
+
+  // JSON.stringify(clustering) throws: store clustering.bytes instead.
+  toJSON(): never;
+}
+
+// A palette to map with or choose from. A Clustering is not one (it isn&#x27;t bytes).
+export type PaletteLike = Palette | Uint8Array | Uint8ClampedArray | readonly number[];
+
+export interface Swatches {
+  palette: Palette;
+  weights: Float64Array;                            // pixels per colour (alpha-weighted by default)
+  shares: Float64Array;                             // weights / total, summing to 1
+}
+
+export interface ClusteringInfo {
+  formatVersion: number;
+  colorSpace: ColorSpace;
+  precision: number;
+  transparent: false | number;                      // the cutoff it was made with
+  maxColors: number;
+  totalWeight: number;
+  mse: Float64Array;                                // mse[k - 1]: mean squared error of the k-colour cut
+  explained: Float64Array;                          // share of the variance kept at each k
+}
+
+interface IndexedImageFields {
+  // What an encoder writes: every colour, the transparent entry included (a GIF or
+  // palette PNG holds that entry in its palette).
+  entries: Uint8Array;
+  // The colours without the transparent entry, for mapping another image to the same
+  // colours: quantizeToIndices(next, result.palette).
+  palette: Palette;
+  transparentIndex: number | null;                  // the transparent entry&#x27;s index in `entries`
+  width: number;                                    // from the image (always present now)
+  height: number;
+}
+
+export type IndexedImage =                         // indexBits says which array, as in 4.x
+  | (IndexedImageFields &amp; { indexBits: 8; indices: Uint8Array })
+  | (IndexedImageFields &amp; { indexBits: 16; indices: Uint16Array })
+  | (IndexedImageFields &amp; { indexBits: 32; indices: Uint32Array });
+
+export interface PaletteChoice {
+  indices: number[];                                // exactly k positions in the palette given, ascending
+  palette: Palette;                                 // their colours, in that order
+}
+
+// ─── Options ─────────────────────────────────────────────────────────────────────────
+// One rule: an option is a plain value while it has one setting, and gains an object
+// form when it has several (dither). Unknown keys are invalid-argument errors.
+
+export type AlphaMode = &#x27;weight&#x27; | &#x27;ignore&#x27;;
+export type DitherMethod = &#x27;floyd-steinberg&#x27; | &#x27;atkinson&#x27; | &#x27;ordered&#x27;;
+export type DitherSteps = 2 | 4 | 8 | 16 | 32 | 64;
+export type DitherOptions =
+  | { method?: &#x27;floyd-steinberg&#x27; | &#x27;atkinson&#x27;; strength?: number; steps?: undefined }
+  | { method: &#x27;ordered&#x27;; strength?: number; steps?: DitherSteps };
+
+export interface ProgressOptions {
+  signal?: AbortSignal;                             // rejects with signal.reason, like fetch
+  onProgress?: (fraction: number) =&gt; void;          // 0 to 1, never backwards; runs the call in slices
+}
+
+// Clustering: buildClustering, buildPalette, and quantize/quantizeToIndices with a count.
+export interface ClusteringOptions extends ProgressOptions {
+  colorSpace?: ColorSpace;                          // clustering only now: a palette says where it matches
+  precision?: number;                               // 1–8, default 8
+  alpha?: AlphaMode;                                // default &#x27;weight&#x27;
+  transparent?: boolean | number;                   // leave pixels below the cutoff out (true = 128)
+}
+
+// Mapping: quantize/quantizeToIndices with a palette, and the mapping half with a count.
+export interface MappingOptions extends ProgressOptions {
+  dither?: boolean | number | DitherMethod | DitherOptions;
+  // no colorSpace (the palette&#x27;s own, or the clustering&#x27;s), no width (the image&#x27;s)
+}
+
+export interface IndexOptions {
+  transparent?: boolean | number;                   // an entry for pixels below the cutoff
+}
+
+export type QuantizeOptions = ClusteringOptions &amp; MappingOptions;
+export type QuantizeIndexOptions = QuantizeOptions &amp; IndexOptions;
+export type MappingIndexOptions = MappingOptions &amp; IndexOptions;
+
+export interface ChooseOptions {
+  colorSpace?: ColorSpace;                          // the space the search scores in; default &#x27;rgb&#x27;
+  signal?: AbortSignal;
+}
+
+export interface InitOptions {
+  wasm?: string | URL | ArrayBuffer | ArrayBufferView | WasmModule;
+}
+
+// ─── Engine: the calls that cluster, map or search ───────────────────────────────────
+// The same seven on the main entry, on createWorker() workers and in the shared worker.
+
+// Loads the WebAssembly module (optional: every call loads it). Every call settles when
+// the module is ready, whichever call started the load; a failed load can be retried.
+export function init(options?: InitOptions): Promise&lt;void&gt;;
+
+export function buildClustering(image: ImageLike, options?: ClusteringOptions): Promise&lt;Clustering&gt;;
+
+// buildClustering, then getPalette(k), in one call.
+export function buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise&lt;Palette&gt;;
+
+// A count clusters the image first; a palette is used as given (as in 4.4).
+// A number counts as colours; with a palette, precision, alpha and transparent are errors.
+export function quantize&lt;I extends ImageLike&gt;(image: I, k: number, options?: QuantizeOptions): Promise&lt;ImageResult&lt;I&gt;&gt;;
+export function quantize&lt;I extends ImageLike&gt;(image: I, palette: PaletteLike, options?: MappingOptions): Promise&lt;ImageResult&lt;I&gt;&gt;;
+export function quantize&lt;I extends ImageLike&gt;(image: I, colors: number | PaletteLike, options?: MappingOptions): Promise&lt;ImageResult&lt;I&gt;&gt;;
+
+// k counts the transparent entry (256 is a full GIF); a palette gets the entry added after it.
+export function quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise&lt;IndexedImage&gt;;
+export function quantizeToIndices(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise&lt;IndexedImage&gt;;
+export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise&lt;IndexedImage&gt;;
+
+// The k entries of a fixed palette (threads, bricks, inks) that best represent the clustered image.
+export function chooseFrom(clustering: Clustering, palette: PaletteLike, k: number, options?: ChooseOptions): Promise&lt;PaletteChoice&gt;;
+
+// ─── Errors ──────────────────────────────────────────────────────────────────────────
+
+export type ErrorCode =
+  | &#x27;invalid-argument&#x27; | &#x27;invalid-clustering&#x27; | &#x27;unsupported-version&#x27; | &#x27;out-of-memory&#x27;
+  | &#x27;wasm-load-failed&#x27; | &#x27;worker-terminated&#x27; | &#x27;worker-failed&#x27;;          // &#x27;invalid-handle&#x27; is gone
+
+export type ErrorArgument =
+  | &#x27;image&#x27; | &#x27;k&#x27; | &#x27;clustering&#x27; | &#x27;palette&#x27; | &#x27;colorSpace&#x27; | &#x27;options&#x27; | `options.${string}`;
+
+export interface CodedError extends Error {
+  code: ErrorCode;
+  argument?: ErrorArgument;
+}
+
+export function isCodedError(value: unknown): value is CodedError;
+
+// ─── Constants ───────────────────────────────────────────────────────────────────────
+
+export const version: string;                       // the package version
+export const formatVersion: number;                 // the stored clustering format: 3
+export const errorCodes: readonly ErrorCode[];
+export const colorSpaces: readonly ColorSpace[];
+export const imageFormats: readonly ImageFormat[];
+export const alphaModes: readonly AlphaMode[];
+export const ditherMethods: readonly DitherMethod[];
+export const ditherSteps: readonly DitherSteps[];</code></pre></figure>
+
+<h2 id="worker">Worker entry: <code>agglomerative-clustering/worker</code></h2>
+<figure class="code"><figcaption>worker.d.ts</figcaption><pre><code class="ts">// agglomerative-clustering 5.0 — worker entry (&#x27;agglomerative-clustering/worker&#x27;)
+// The same engine off the calling thread. No handles: a Clustering&#x27;s reads are
+// synchronous anywhere, so there is nothing to keep in the worker.
+
+export {
+  Palette, Clustering, isCodedError, version, formatVersion,
+  errorCodes, colorSpaces, imageFormats, alphaModes, ditherMethods, ditherSteps,
+} from &#x27;agglomerative-clustering&#x27;;
+export type * from &#x27;agglomerative-clustering&#x27;;
+import type * as main from &#x27;agglomerative-clustering&#x27;;
+import type { InitOptions } from &#x27;agglomerative-clustering&#x27;;
+
+// The seven engine calls, with the main entry&#x27;s signatures.
+export interface Engine {
+  init(options?: InitOptions): Promise&lt;void&gt;;
+  buildClustering: typeof main.buildClustering;
+  buildPalette: typeof main.buildPalette;
+  quantize: typeof main.quantize;
+  quantizeToIndices: typeof main.quantizeToIndices;
+  chooseFrom: typeof main.chooseFrom;
+}
+
+export interface WorkerOptions {
+  transfer?: boolean;                               // move image buffers instead of copying them
+  wasm?: InitOptions[&#x27;wasm&#x27;];                       // the worker&#x27;s first call, repeated until it loads
+  script?: string | URL;                            // for bundlers that don&#x27;t emit worker-thread.mjs
+}
+
+export interface AgglomerativeWorker extends Engine {
+  terminate(): Promise&lt;void&gt;;
+  [Symbol.asyncDispose](): Promise&lt;void&gt;;           // await using worker = createWorker()
+}
+
+export function createWorker(options?: WorkerOptions): AgglomerativeWorker;
+
+// One shared worker, started on first use.
+export interface SharedInitOptions extends InitOptions {
+  script?: string | URL;                            // before the shared worker starts
+}
+export function init(options?: SharedInitOptions): Promise&lt;void&gt;;
+export const buildClustering: Engine[&#x27;buildClustering&#x27;];
+export const buildPalette: Engine[&#x27;buildPalette&#x27;];
+export const quantize: Engine[&#x27;quantize&#x27;];
+export const quantizeToIndices: Engine[&#x27;quantizeToIndices&#x27;];
+export const chooseFrom: Engine[&#x27;chooseFrom&#x27;];
+export function terminate(): Promise&lt;void&gt;;         // stops the shared worker</code></pre></figure>
+
+<h2 id="examples">Twenty use cases, and the mistakes the types catch</h2>
+<p class="note">Compiled against the two files above. The second function holds calls that must not compile.</p>
+<figure class="code"><figcaption>examples.ts</figcaption><pre><code class="ts">import {
+  buildClustering, buildPalette, quantize, quantizeToIndices, chooseFrom,
+  Clustering, Palette, isCodedError, ditherMethods,
+} from &#x27;agglomerative-clustering&#x27;;
+import { createWorker } from &#x27;agglomerative-clustering/worker&#x27;;
+import type { RawImage } from &#x27;agglomerative-clustering&#x27;;
+
+declare const imageData: ImageData;
+declare const pixels: Uint8Array;                   // from a decoder: sharp, pngjs, a camera
+declare const frames: ImageData[];
+declare const slider: HTMLInputElement;
+declare function render(palette: Palette): void;
+declare function show(image: ImageData): void;
+declare function encodePng(indices: Uint8Array, width: number, height: number, palette: Uint8Array): Uint8Array;
+declare function encodeGif(indices: Uint8Array, palette: Uint8Array, transparentIndex: number | null): Uint8Array;
+declare const db: { put(key: string, value: unknown): Promise&lt;void&gt;; get(key: string): Promise&lt;any&gt; };
+declare const port: MessagePort;
+
+export async function useCases() {
+  // 1. A palette from an image
+  const palette = await buildPalette(imageData, 8);
+  palette.bytes;                                    // Uint8Array [r, g, b, …]
+  palette.size;                                     // up to 8
+
+  // 2. Raw bytes say their layout and size (a bare Uint8Array is an error)
+  const raw: RawImage&lt;&#x27;rgb&#x27;&gt; = { data: pixels, format: &#x27;rgb&#x27;, width: 640, height: 480 };
+  await buildPalette(raw, 16, { colorSpace: &#x27;oklab&#x27;, precision: 6 });
+
+  // 3. Cluster once, cut as often as you like: synchronous, no WebAssembly
+  const clustering = await buildClustering(imageData);
+  slider.oninput = () =&gt; render(clustering.getPalette(+slider.value));
+
+  // 4. Shares for a legend
+  const { palette: colours, shares } = clustering.getSwatches(8);
+
+  // 5. Choose a palette size from the error curve
+  const { explained } = clustering.getClusteringInfo();
+  const k = explained.findIndex((e) =&gt; e &gt;= 0.95) + 1;
+
+  // 6. Reduce an image, dithered
+  const reduced: ImageData = await quantize(imageData, 16, { dither: &#x27;atkinson&#x27; });
+  await quantize(imageData, 16, { dither: { method: &#x27;ordered&#x27;, strength: 0.5, steps: 8 } });
+
+  // 7. Map to a palette you supply; an OKLab palette matches in OKLab without being told
+  const brand = [255, 0, 0, 0, 0, 0, 255, 255, 255];
+  await quantize(imageData, brand);
+  await quantize(imageData, new Palette(brand, &#x27;oklab&#x27;));
+
+  // 8. One palette for every frame
+  const shared = clustering.getPalette(k);
+  for (const frame of frames) {show(await quantize(frame, shared, { dither: &#x27;ordered&#x27; }));}
+
+  // 9. A PNG-8: indices, and the entries an encoder writes
+  const png = await quantizeToIndices(imageData, 256);
+  if (png.indexBits === 8) {encodePng(png.indices, png.width, png.height, png.entries);}
+
+  // 10. A GIF with transparency: k counts the transparent entry
+  const gif = await quantizeToIndices(imageData, 256, { transparent: true });
+  if (gif.indexBits === 8) {encodeGif(gif.indices, gif.entries, gif.transparentIndex);}
+
+  // 11. The next frame with the same colours: result.palette has no transparent entry,
+  //     so it isn&#x27;t mistaken for black and added twice
+  const next = await quantizeToIndices(frames[1]!, gif.palette, { transparent: true });
+
+  // 12. A GIF from a stored clustering: cut 255, pass the cutoff it was made with
+  const { transparent } = clustering.getClusteringInfo();
+  await quantizeToIndices(imageData, clustering.getPalette(255), { transparent });
+
+  // 13. Store a clustering and read it back
+  await db.put(&#x27;clustering&#x27;, clustering.bytes);
+  const back = new Clustering(await db.get(&#x27;clustering&#x27;));
+  // JSON.stringify(clustering) throws: &quot;store clustering.bytes&quot;
+
+  // 14. Store a palette with its colour space
+  localStorage.palette = JSON.stringify(palette);
+  const restored = new Palette(JSON.parse(localStorage.palette));
+
+  // 15. Send a palette to another thread; it keeps its colour space
+  port.postMessage(palette);
+  port.onmessage = (event) =&gt; {const received = new Palette(event.data); void received;};
+
+  // 16. The same calls in a worker; the cut stays on this thread, no round trip
+  await using worker = createWorker();
+  const inWorker = await worker.buildClustering(imageData);
+  slider.oninput = async () =&gt; show(await worker.quantize(imageData, inWorker.getPalette(+slider.value)));
+
+  // 17. Choose 12 threads out of a 400-colour chart
+  const chart = new Uint8Array(400 * 3);
+  const { indices, palette: threads } = await chooseFrom(clustering, chart, 12);
+  const stitches = await quantizeToIndices(imageData, threads, { dither: true });
+
+  // 18. Cancel and watch progress
+  const controller = new AbortController();
+  await quantize(imageData, 64, { signal: controller.signal, onProgress: (p) =&gt; console.log(p) });
+
+  // 19. Errors carry a code and the argument they are about
+  try {await quantize(imageData, 0);}
+  catch (error) {if (isCodedError(error) &amp;&amp; error.argument === &#x27;k&#x27;) {/* point at the field */}}
+
+  // 20. A choice in a form, from the list of names
+  const methods = ditherMethods.map((m) =&gt; `&lt;option&gt;${m}&lt;/option&gt;`).join(&#x27;&#x27;);
+
+  void reduced; void colours; void shares; void next; void back; void restored; void indices; void stitches; void methods;
+}
+
+export async function mistakes(clustering: Clustering, palette: Palette, pixels: Uint8Array) {
+  // @ts-expect-error a bare Uint8Array has no layout or size
+  await buildPalette(pixels, 8);
+  // @ts-expect-error width is the image&#x27;s, not an option
+  await quantize(imageData, 8, { dither: true, width: 640 });
+  // @ts-expect-error a palette says where it matches: no colorSpace with one
+  await quantize(imageData, palette, { colorSpace: &#x27;oklab&#x27; });
+  // @ts-expect-error nothing is clustered with a palette
+  await quantize(imageData, palette, { precision: 6 });
+  // @ts-expect-error a clustering is not a palette
+  await quantize(imageData, clustering);
+  // @ts-expect-error buildSwatches is gone: buildClustering, then getSwatches(k)
+  await import(&#x27;agglomerative-clustering&#x27;).then((m) =&gt; m.buildSwatches);
+  // @ts-expect-error cuts are synchronous now
+  (await clustering.getPalette(8)).then;
+}</code></pre></figure>
+
+<h2 id="changes">What changed from 4.x, and how 4.x prepares for it</h2>
+<div class="tablewrap"><table><thead><tr><th>Area</th><th>4.x</th><th>5.0</th><th>In 4.x</th></tr></thead><tbody><tr><td>Values</td><td><code>Palette</code>: a <code>Uint8Array</code> with a hidden <code>colorSpace</code> tag, lost by <code>slice</code>, clones and storage</td><td>A class: <code>bytes</code>, <code>colorSpace</code>, <code>size</code>, <code>toJSON()</code>; its constructor takes back JSON and structured clones</td><td>None (a type change); the 5.0 guide shows <code>palette.bytes</code></td></tr><tr><td>Values</td><td><code>Clustering</code>: a tagged <code>Uint8Array</code> with six async methods that need the main entry's WebAssembly</td><td>A class: <code>bytes</code>, <code>colorSpace</code>, <code>maxColors</code>; <code>getPalette</code>, <code>getSwatches</code>, <code>getClusteringInfo</code> synchronous, in JavaScript, on any thread</td><td>None (a type change)</td></tr><tr><td>Values</td><td><code>clustering.quantize(image, k)</code>, <code>clustering.quantizeToIndices(image, k)</code></td><td><code>quantize(image, clustering.getPalette(k))</code></td><td>Works in 4.4 already (with <code>await</code> on the cut)</td></tr><tr><td>Values</td><td><code>clustering.chooseFrom(palette, k)</code></td><td><code>chooseFrom(clustering, palette, k)</code>, an engine call (it maps pixels)</td><td>None; note in 4.x docs</td></tr><tr><td>Functions</td><td><code>buildSwatches(image, k)</code></td><td><code>(await buildClustering(image)).getSwatches(k)</code></td><td>Deprecate: the replacement works in 4.x</td></tr><tr><td>Functions</td><td><code>quantizeWithPalette</code>, <code>quantizeToIndicesWithPalette</code></td><td><code>quantize(image, palette)</code>, <code>quantizeToIndices(image, palette)</code></td><td><b>Done in 4.4.0</b>: deprecated, replacement shipped</td></tr><tr><td>Functions</td><td><code>init()</code>: three behaviours depending on which call started the load</td><td>Every <code>init()</code> settles when the module is ready</td><td>None (behaviour)</td></tr><tr><td>Worker</td><td><code>worker.cluster(image)</code>, <code>worker.load(clustering)</code>, two handle types, <code>release()</code>, <code>invalid-handle</code></td><td>Gone: the same seven engine calls as the main entry, and cuts on this thread</td><td>Partly: <code>worker.buildClustering</code> plus <code>worker.quantize(image, palette)</code> works in 4.4</td></tr><tr><td>Images</td><td>A bare <code>Uint8Array</code> is RGBA</td><td><code>{ data, format, width, height }</code> or <code>ImageData</code>; a bare array is <code>invalid-argument</code></td><td>Deprecate: <code>{ data, format: 'rgba', width, height }</code> works in 4.x</td></tr><tr><td>Images</td><td><code>width</code>, <code>height</code> optional on a <code>RawImage</code>; a <code>width</code> option for dithering</td><td>Both required; no <code>width</code> option</td><td>Deprecate the option; give the image its size</td></tr><tr><td>Options</td><td><code>colorSpace</code> on mapping (overrides the palette's own)</td><td>Clustering only; a palette matches in its own space (<code>new Palette(bytes, 'oklab')</code>)</td><td>Deprecate: <code>new Palette(bytes, space)</code> works in 4.x</td></tr><tr><td>Results</td><td><code>IndexedImage.palette</code> with the transparent entry, <code>.colors</code> without</td><td><code>.entries</code> (bytes, with the entry, for encoders) and <code>.palette</code> (a <code>Palette</code>, without)</td><td>Add <code>entries</code> in 4.x? (open)</td></tr><tr><td>Types</td><td><code>ClusteringHandle</code>, <code>LoadedClusteringHandle</code>, the <code>NotClustering</code> brand, <code>Uint8Array</code> in <code>ImageLike</code>/<code>ImageResult</code></td><td>Gone; <code>Engine</code> names the seven calls</td><td>&nbsp;</td></tr></tbody></table></div>
+
+<h2 id="same">What stays as it is</h2>
+<ul class="same"><li>The clustering format (v3) and every stored clustering; <code>formatVersion</code> 3</li><li>The algorithm and every output byte for the same input and options (golden tests)</li><li>Image formats, <code>premultiplied</code>, <code>alpha</code>, <code>precision</code>, <code>transparent</code> and its cutoff</li><li>The five forms of <code>dither</code>, its methods and steps</li><li><code>k</code> counts the transparent entry; a palette gets it after its colours</li><li><code>signal</code> and <code>onProgress</code> on every call with an image</li><li>Error codes (less <code>invalid-handle</code>), <code>argument</code>, <code>isCodedError</code></li><li>The lists of names, <code>version</code>, <code>Swatches</code>, <code>ClusteringInfo</code>, <code>PaletteChoice</code></li><li><code>createWorker</code> options, the shared worker, <code>terminate</code>, <code>await using</code></li></ul>
+
+<h2 id="open">Open details</h2>
+<p class="note">Choices this page had to make to be complete. None is decided; each would go into the 5.0 spec.</p>
+<ul class="open"><li><b>Overloads or one signature for <code>quantize</code>.</b> Kept 4.4's three overloads, so <code>precision</code> with a palette doesn't compile. The alternative is one signature with a flat options type and a run-time error only: simpler to read, weaker to check.</li><li><b>How a <code>Palette</code> survives a structured clone.</b> A clone drops the class, leaving <code>{ bytes, colorSpace, size }</code>. That works only if those are own data properties, not getters; the constructor then takes the clone back. Decide before implementing.</li><li><b><code>new Clustering(v2Bytes)</code>.</b> Reads 2.x clusterings for <code>getPalette</code>; <code>getSwatches</code> and <code>getClusteringInfo</code> throw <code>unsupported-version</code>, as in 4.x. Keep, or refuse v2 at construction?</li><li><b><code>IndexedImage.palette</code> changes meaning.</b> In 4.x it holds the transparent entry; in 5.0 it doesn't. TypeScript catches the encoder call (a <code>Palette</code> is no longer a <code>Uint8Array</code>), and in JavaScript an encoder given an object fails loudly, but the migration guide must lead with it. Adding <code>entries</code> in 4.x would let people move early.</li><li><b>When the rest of the 4.x deprecations ship.</b> <code>buildSwatches</code>, bare arrays, the <code>width</code> option and mapping <code>colorSpace</code> have working 4.x replacements. One 4.x minor (4.5) could mark them all; the handles get a note.</li><li><b>Names.</b> <code>colors</code> as the parameter name for count-or-palette; <code>size</code> on <code>Palette</code> (vs <code>length</code>, which would suggest bytes); <code>Engine</code> as the type name. Worth one cold-read pass with the spec.</li></ul>
+<p class="note">Sources: ROADMAP "5.0: breaking changes, collected"; PRINCIPLES "Settled decisions"; <code>2026-12-10-5-0-b-and-c.html</code>, <code>2026-12-10-5-0-api-review.html</code>, <code>2026-12-10-4-x-quantize-palette.md</code>. The declarations and examples are also at <code>docs/superpowers/specs/5-0-surface/</code>.</p>
+</main>
+<script>
+const KW=new Set('export import from type interface class extends implements function const let var new return async await if else for of in typeof keyof infer never readonly void true false null undefined unknown any boolean number string try catch declare as this'.split(' '));
+for (const el of document.querySelectorAll('code.ts')) {
+  const src=el.textContent; let out=''; const esc=(s)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const re=/(\/\/[^\n]*)|('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)(\s*(?=[(<]))?/g;
+  let last=0,m;
+  while((m=re.exec(src))){
+    out+=esc(src.slice(last,m.index)); last=re.lastIndex;
+    if(m[1]){out+=`<span class="c${/─/.test(m[1])?' sec':''}">${esc(m[1])}</span>`;}
+    else if(m[2]){out+=`<span class="s">${esc(m[2])}</span>`;}
+    else if(m[3]){out+=`<span class="n">${m[3]}</span>`;}
+    else {const w=m[4]; const rest=m[5]||'';
+      if(KW.has(w)) out+=`<span class="k">${w}</span>`+rest;
+      else if(/^[A-Z]/.test(w)) out+=`<span class="t">${w}</span>`+rest;
+      else if(rest!==''||src[re.lastIndex]==='(') out+=`<span class="f">${w}</span>`+rest;
+      else out+=w+rest;}
+  }
+  el.innerHTML=out+esc(src.slice(last));
+}
+</script>
+</body></html>

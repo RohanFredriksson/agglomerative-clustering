@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "skipLibCheck": false,
+    "module": "esnext", "moduleResolution": "bundler", "target": "es2022",
+    "lib": ["es2023", "dom", "esnext.disposable"],
+    "paths": { "agglomerative-clustering": ["./index.d.ts"], "agglomerative-clustering/worker": ["./worker.d.ts"] }
+  },
+  "files": ["examples.ts"]
+}
