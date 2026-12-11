@@ -1,5 +1,27 @@
 # Changelog
 
+## 5.0.0-beta.1 (unreleased)
+
+The first beta of 5.0: `Palette` and `Clustering` become classes, and the API is six calls. It goes to the `next` dist-tag; `^4` ranges in `package.json` keep 4.x. Palettes, clusterings, swatches, indices and mapped images are byte-identical to 4.5's for every call that still works, and clusterings stored by 3.x and 4.x read unchanged. [From 4.x to 5.0](docs/migrating.md#from-4x-to-50) lists every change, the silent ones first. Calls on a page aren't sliced by default yet: that is beta.2.
+
+### Changed
+- **`Palette` and `Clustering` are classes, not `Uint8Array`s.** Read `palette.bytes` and `clustering.bytes` (a copy on each read); `palette.colorSpace` and `palette.size`; `clustering.colorSpace`, `clustering.maxColors` and `clustering.formatVersion`. Iterating either (`for … of`, spreading, `Array.from`) throws a `TypeError` that names `.bytes`. `toJSON()` makes `JSON.stringify` work (a clustering's bytes in base64), and `new Palette(saved)` and `new Clustering(saved)` take `toJSON()`'s output, a structured clone, or bytes. `instanceof` holds across copies of the package of any 5.x version. A 4.x `Palette` is read with its colour space, as a bridge between the majors. The new `SavedPalette` and `SavedClustering` types describe the saved forms.
+- **The cuts are synchronous and run in JavaScript:** `clustering.getPalette(k)`, `getSwatches(k)` and `getClusteringInfo()` return their results, on any thread, with either entry, without loading the WebAssembly, and no longer reject with `wasm-load-failed`. At the sizes users ask for a cut takes about 0.01 ms; on a clustering of a million colours, every colour took 117 ms against 220 ms for 4.5's WebAssembly cut. <!-- bench/spikes/api-5/js-cut-speed.mjs → results-js-cut-speed.txt -->
+- **A clustering from the worker entry is a full value:** `(await worker.buildClustering(image)).getPalette(k)` cuts on the calling thread, without the main entry.
+- **`chooseFrom(clustering, palette, k, options?)` is a function**, on both entries and on workers. Its result's `palette` is in the given palette's colour space (4.x's method tagged it `'rgb'`).
+- **`quantizeToIndices` results:** `entries` is a `Uint8Array` (every colour an encoder writes, the transparent entry last), `palette` is a `Palette` of the colours without the transparent entry (4.x's `colors`), and `width` and `height` are always present.
+- **Images must carry their size.** A bare `Uint8Array` is an `invalid-argument` error on `'image'` (with the RGB or grey hint when its length isn't a multiple of 4, and the file-format hint for an encoded file), and `width` and `height` are required. When either is missing, unknown keys are checked first, so `{ widht }` gets "Did you mean 'width'?".
+- **`colorSpace` is a clustering option.** With a palette it is an `invalid-argument` error on `'options.colorSpace'`: a palette matches in its own space (`new Palette(bytes, 'oklab')`).
+- **Values in the wrong place get specified errors:** a structured clone where a `Palette` or `Clustering` goes, a `Uint8Array` as `chooseFrom`'s clustering, and clustering bytes as a palette each say how to fix the call.
+- **`init` on the worker entry settles when the worker's module is ready, and rejects** if the worker can't start or load it. Its promise is marked handled, so `init()` without `await` stays safe.
+- **Every `init()` call settles when the module is ready**, whichever call started the load.
+
+### Removed
+- `buildSwatches`, `quantizeWithPalette` and `quantizeToIndicesWithPalette`; `clustering.quantize`, `clustering.quantizeToIndices` and `clustering.chooseFrom`.
+- The worker handles: `worker.cluster`, `worker.load`, `ClusteringHandle`, `LoadedClusteringHandle`, and the `invalid-handle` error code.
+- The `width` option; `IndexedImage.colors`; `new Palette(length)` and `new Palette()`; `new Clustering` from anything but bytes, a clone or a saved form; the types `MappingIndexOptions` and `CancelOptions`.
+- The WebAssembly exports that served them (`_get_palette_weights`, `_quantize_with_clustering`, `_quantize_indices_with_clustering`).
+
 ## 4.5.0
 
 ### Added
