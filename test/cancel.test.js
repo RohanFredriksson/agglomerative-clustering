@@ -130,10 +130,11 @@ describe('aborting', () => {
         await expect(quantize(image, new Uint8Array(3), { signal: custom.signal })).rejects.toBe(reason);
     });
 
+    // The busy image: the small one can finish in its first slice on a fast runner, with no progress between 0 and 1.
     it('stops a running clustering between slices', async () => {
         const controller = new AbortController();
         let calls = 0;
-        const error = await buildClustering(image, {
+        const error = await buildClustering(busy, {
             signal: controller.signal,
             onProgress: (value) => {calls++; if (value > 0 && value < 1) {controller.abort();}},
         }).catch((e) => e);
@@ -142,7 +143,7 @@ describe('aborting', () => {
         expect(calls).toBeLessThan(5);
         // Nothing is left behind: later calls work and give the same answers.
         expect(plain(await buildClustering(image, { signal: new AbortController().signal }))).toEqual(plain(await buildClustering(image)));
-    });
+    }, timeLimit(60000));
 
     it('stops getPalette, quantize and quantizeToIndices too', async () => {
         for (const run of [
