@@ -1,6 +1,6 @@
-// libFuzzer target: arbitrary bytes as a stored clustering. Users store clusterings and hand them back, and the
-// JavaScript passes one with checksum 0 (3.0.0-beta.1 wrote zeros) to C without checking it, so every export that
-// reads a stored clustering must survive any bytes: return a null pointer for a clustering that doesn't fit, never
+// libFuzzer target: arbitrary bytes as a stored clustering. Users store clusterings and hand them back, and a clustering
+// with checksum 0 (3.0.0-beta.1 wrote zeros) is read without a checksum, so every export that reads a stored clustering
+// must survive any bytes: return a null pointer for a clustering that doesn't fit, never
 // read out of bounds, and never cut to more than k colours. Built and run by scripts/native.sh (with ASan and UBSan).
 #include "../src/clustering.cpp"
 #include <cstdlib>
@@ -21,6 +21,17 @@ uint32_t payload_length(const uint8_t* packed) {
     return n;
 }
 
+// What a sliced quantize(image, k) or quantizeToIndices(image, k) runs on a clustering, to completion: the image mapped
+// to the clustering cut to k colours. Null when the clustering's records don't fit together.
+uint8_t* map_with_clustering(const std::vector<uint8_t>& input, uint8_t* bytes, int length, int k, int space, double dither, int method, int indices, int cutoff) {
+    MappingTask* task = mapping_job_start(input.data(), int(input.size()), 0, nullptr, 0, bytes, length, k, space, dither, method, 0, 4, indices, cutoff);
+    if (!task) {return nullptr;}
+    while (mapping_job_step(task, 1e9) < 1000) {}
+    uint8_t* output = mapping_job_result(task);
+    mapping_job_free(task);
+    return output;
+}
+
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
@@ -36,10 +47,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             if (n % 3 != 0 || n / 3 > uint32_t(k)) {std::abort();}   // a cut never has more than k colours
             std::free(palette);
         }
-        std::free(get_palette_weights(bytes, length, k));
         for (const int space : {-1, 0, 1}) {
-            std::free(quantize_with_clustering(input.data(), int(input.size()), 0, bytes, length, k, space, 1.0, k % 3, 0, 4));
-            if (uint8_t* packed = quantize_indices_with_clustering(input.data(), int(input.size()), 0, bytes, length, k, space, 0.5, (k + 1) % 3, 0, 4, 128)) {
+            std::free(map_with_clustering(input, bytes, length, k, space, 1.0, k % 3, 0, 0));
+            if (uint8_t* packed = map_with_clustering(input, bytes, length, k, space, 0.5, (k + 1) % 3, 1, 128)) {
                 // [entries, transparent index, index bytes], the palette, then one index per pixel: each must point into it.
                 const uint8_t* payload = packed + 4;
                 uint32_t entries, index_bytes;

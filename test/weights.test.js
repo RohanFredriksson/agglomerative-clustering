@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Clustering, buildClustering } from '../dist/index.mjs';
+import { rgba } from './image.js';
 
 // The weight of each colour in a cut, from the swatches (the weights alone used to be a function of their own).
 const weightsOf = async (clustering, k) => (await new Clustering(clustering).getSwatches(k)).weights;
@@ -9,18 +10,19 @@ const weightsOf = async (clustering, k) => (await new Clustering(clustering).get
 function pixels(entries) {
     const out = [];
     for (const { rgb, count, alpha = 255 } of entries) {for (let i = 0; i < count; i++) {out.push(...rgb, alpha);}}
-    return new Uint8Array(out);
+    return rgba(new Uint8Array(out));
 }
 
 // A 48x48 RGBA gradient with many distinct colours.
 const width = 48, height = 48;
-const gradient = new Uint8Array(width * height * 4);
+const gradientBytes = new Uint8Array(width * height * 4);
 for (let p = 0; p < width * height; p++) {
     const x = p % width, y = Math.floor(p / width);
-    gradient.set([x * 5, y * 5, (x * y) % 256, 255], p * 4);
+    gradientBytes.set([x * 5, y * 5, (x * y) % 256, 255], p * 4);
 }
+const gradient = rgba(gradientBytes, width);
 
-const byColour = (palette, weights) => Object.fromEntries(Array.from(weights, (w, i) => [Array.from(palette.subarray(i * 3, i * 3 + 3)).join(','), w]));
+const byColour = ({ bytes }, weights) => Object.fromEntries(Array.from(weights, (w, i) => [Array.from(bytes.subarray(i * 3, i * 3 + 3)).join(','), w]));
 
 describe('the weights of Clustering.getSwatches', () => {
 
@@ -36,15 +38,15 @@ describe('the weights of Clustering.getSwatches', () => {
         const clustering = await buildClustering(pixels(five));
         const weights = await weightsOf(clustering, 5);
         expect(weights).toBeInstanceOf(Float64Array);
-        expect(byColour(await clustering.getPalette(5), weights)).toEqual(Object.fromEntries(five.map(({ rgb, count }) => [rgb.join(','), count])));
+        expect(byColour(clustering.getPalette(5), weights)).toEqual(Object.fromEntries(five.map(({ rgb, count }) => [rgb.join(','), count])));
     });
 
     it('lines up with the palette and sums to the pixel count at every size', async () => {
         const clustering = await buildClustering(gradient);
         for (const k of [1, 2, 3, 10, 100, 5000]) {
-            const palette = await clustering.getPalette(k);
+            const palette = clustering.getPalette(k);
             const weights = await weightsOf(clustering, k);
-            expect(weights.length).toBe(palette.length / 3);
+            expect(weights.length).toBe(palette.size);
             expect(weights.reduce((a, b) => a + b, 0)).toBe(width * height);
             expect(Math.min(...weights)).toBeGreaterThan(0);
         }
@@ -60,18 +62,18 @@ describe('the weights of Clustering.getSwatches', () => {
             { rgb: [10, 10, 250], count: 10, alpha: 0 },
         ]);
         const clustering = await buildClustering(image);
-        const weights = byColour(await clustering.getPalette(3), await weightsOf(clustering, 3));
+        const weights = byColour(clustering.getPalette(3), await weightsOf(clustering, 3));
         expect(weights).toEqual({ '250,10,10': 10, '10,250,10': 2 });
         const ignored = await buildClustering(image, { alpha: 'ignore' });
         expect(Array.from(await weightsOf(ignored, 3))).toEqual([10, 10, 10]);
     });
 
     it('gives nothing for an empty clustering', async () => {
-        expect((await weightsOf(await buildClustering(new Uint8Array(0)), 4)).length).toBe(0);
+        expect((await weightsOf(await buildClustering(rgba(new Uint8Array(0), 0, 0)), 4)).length).toBe(0);
     });
 
     it('rejects a clustering whose records name an impossible parent', async () => {
-        const clustering = new Uint8Array(await buildClustering(gradient));
+        const clustering = (await buildClustering(gradient)).bytes;
         clustering[clustering[2] + 3 + 9] = 200; // record 0's parent index, which must be 0
         await expect(weightsOf(clustering, 4)).rejects.toMatchObject({ code: 'invalid-clustering', message: expect.stringContaining('checksum') });
         clustering.fill(0, 17, 21); // without the checksum (as 3.0.0-beta.1 wrote), the records are checked as they are replayed
@@ -81,7 +83,7 @@ describe('the weights of Clustering.getSwatches', () => {
     // An earlier parent passes the order check, but if it is a different cluster from the one the record splits, its
     // colour isn't the record's merged colour. That once aborted the module (reported as out-of-memory).
     it('rejects a clustering whose records name the wrong earlier cluster as parent', async () => {
-        const clustering = new Uint8Array(await buildClustering(gradient));
+        const clustering = (await buildClustering(gradient)).bytes;
         const [header, record] = [clustering[2], clustering[3]];
         const at = (i) => header + 3 + record * i;
         const parent = (i) => clustering[at(i) + 9] | (clustering[at(i) + 10] << 8) | (clustering[at(i) + 11] << 16) | (clustering[at(i) + 12] << 24);
@@ -95,7 +97,7 @@ describe('the weights of Clustering.getSwatches', () => {
     });
 
     it('reports corrupted parent indices as invalid clusterings, never as an abort', async () => {
-        const original = new Uint8Array(await buildClustering(gradient));
+        const original = (await buildClustering(gradient)).bytes;
         const [header, record] = [original[2], original[3]];
         const codes = new Set();
         for (let i = 1; i < 150; i++) {
@@ -115,35 +117,35 @@ describe('the weights of Clustering.getSwatches', () => {
 describe('getClusteringInfo', () => {
 
     it('describes the clustering', async () => {
-        const info = await (await buildClustering(gradient, { colorSpace: 'oklab', precision: 6 })).getClusteringInfo();
+        const info = (await buildClustering(gradient, { colorSpace: 'oklab', precision: 6 })).getClusteringInfo();
         expect(info.formatVersion).toBe(3);
         expect(info.colorSpace).toBe('oklab');
         expect(info.precision).toBe(6);
         expect(info.totalWeight).toBe(width * height);
         expect(info.maxColors).toBe(info.mse.length);
-        expect(info.maxColors).toBe((await (await buildClustering(gradient, { colorSpace: 'oklab', precision: 6 })).getPalette(1e6)).length / 3);
+        expect(info.maxColors).toBe((await buildClustering(gradient, { colorSpace: 'oklab', precision: 6 })).getPalette(1e6).size);
     });
 
     it('gives an error curve that falls to 0 with every colour separate', async () => {
-        const { mse, maxColors: colors } = await (await buildClustering(gradient)).getClusteringInfo();
+        const { mse, maxColors: colors } = (await buildClustering(gradient)).getClusteringInfo();
         expect(mse[colors - 1]).toBe(0);
         for (let k = 1; k < colors; k++) {expect(mse[k]).toBeLessThanOrEqual(mse[k - 1]);}
     });
 
     it('starts at the variance of the image, per channel', async () => {
-        const { mse } = await (await buildClustering(gradient)).getClusteringInfo();
+        const { mse } = (await buildClustering(gradient)).getClusteringInfo();
         let variance = 0;
         for (let c = 0; c < 3; c++) {
             let sum = 0, squares = 0;
-            for (let p = 0; p < width * height; p++) {sum += gradient[p * 4 + c]; squares += gradient[p * 4 + c] ** 2;}
+            for (let p = 0; p < width * height; p++) {sum += gradientBytes[p * 4 + c]; squares += gradientBytes[p * 4 + c] ** 2;}
             variance += squares / (width * height) - (sum / (width * height)) ** 2;
         }
         expect(mse[0]).toBeCloseTo(variance / 3, 0);
     });
 
     it('keeps the variance of the image at any precision, and no longer falls to 0', async () => {
-        const exact = await (await buildClustering(gradient)).getClusteringInfo();
-        const grouped = await (await buildClustering(gradient, { precision: 4 })).getClusteringInfo();
+        const exact = (await buildClustering(gradient)).getClusteringInfo();
+        const grouped = (await buildClustering(gradient, { precision: 4 })).getClusteringInfo();
         // Grouping discards error before clustering; it is added back, so the starting point is the same variance.
         expect(grouped.mse[0]).toBeCloseTo(exact.mse[0], 0);
         expect(grouped.mse[grouped.maxColors - 1]).toBeGreaterThan(0);
@@ -152,7 +154,7 @@ describe('getClusteringInfo', () => {
     });
 
     it('gives the share of variance each palette size keeps', async () => {
-        const { mse, explained, maxColors: colors } = await (await buildClustering(gradient)).getClusteringInfo();
+        const { mse, explained, maxColors: colors } = (await buildClustering(gradient)).getClusteringInfo();
         expect(explained.length).toBe(colors);
         expect(explained[0]).toBe(0);
         expect(explained[colors - 1]).toBe(1);
@@ -160,13 +162,13 @@ describe('getClusteringInfo', () => {
             expect(explained[k]).toBeCloseTo(1 - mse[k] / mse[0], 9);
             if (k > 0) {expect(explained[k]).toBeGreaterThanOrEqual(explained[k - 1]);}
         }
-        const flat = await (await buildClustering(pixels([{ rgb: [9, 9, 9], count: 5 }]))).getClusteringInfo();
+        const flat = (await buildClustering(pixels([{ rgb: [9, 9, 9], count: 5 }]))).getClusteringInfo();
         expect(Array.from(flat.explained)).toEqual([1]);
-        expect((await (await buildClustering(new Uint8Array(0))).getClusteringInfo()).explained.length).toBe(0);
+        expect(((await buildClustering(rgba(new Uint8Array(0), 0, 0))).getClusteringInfo()).explained.length).toBe(0);
     });
 
     it('describes an empty clustering', async () => {
-        const info = await (await buildClustering(new Uint8Array(0))).getClusteringInfo();
+        const info = (await buildClustering(rgba(new Uint8Array(0), 0, 0))).getClusteringInfo();
         expect([info.maxColors, info.totalWeight, info.mse.length]).toEqual([0, 0, 0]);
     });
 

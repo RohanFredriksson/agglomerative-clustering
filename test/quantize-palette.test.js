@@ -1,8 +1,9 @@
-// quantize and quantizeToIndices take a palette where k goes (4.4.0): the same call as the deprecated …WithPalette
-// functions, on the main entry, on a worker of your own and in the shared worker, with the same errors.
+// quantize and quantizeToIndices take a palette where k goes (4.4.0; the only way from 5.0, which removed the …WithPalette
+// functions): the same results and errors on the main entry, on a worker of your own and in the shared worker.
 import { describe, it, expect, afterAll } from 'vitest';
 import * as ac from '../dist/index.mjs';
 import * as workerEntry from '../dist/worker.mjs';
+import { plain } from './image.js';
 
 const w = 32, h = 24, photo = new Uint8Array(w * h * 4);
 for (let p = 0; p < w * h; p++) {const x = p % w, y = Math.floor(p / w); photo.set([x * 7, y * 9, (x * y) & 255, p % 5 === 0 ? 0 : 255], p * 4);}
@@ -17,25 +18,38 @@ const codeOf = (promise) => promise.then(() => null, (error) => ({ code: error.c
 
 describe('quantize(image, palette) and quantizeToIndices(image, palette)', () => {
 
-    it.each(entries)('give what the …WithPalette functions give (%s)', async (_, api) => {
-        const oklab = await ac.buildPalette(photo, 6, { colorSpace: 'oklab' });
-        const palettes = [oklab, new Uint8Array(oklab), new Uint8ClampedArray(oklab), Array.from(oklab)];
-        const optionSets = [undefined, { dither: true }, { dither: 'ordered', colorSpace: 'rgb' }, { signal: new AbortController().signal }];
+    it.each(entries)('take every form of palette, as the main entry does (%s)', async (_, api) => {
+        const oklab = await ac.buildPalette(image, 6, { colorSpace: 'oklab' });
+        const rgbBytes = await ac.quantize(image, new ac.Palette(oklab.bytes, 'rgb'));
+        const palettes = [oklab, oklab.bytes, new Uint8ClampedArray(oklab.bytes), Array.from(oklab.bytes)];
+        const optionSets = [undefined, { dither: true }, { dither: 'ordered' }, { signal: new AbortController().signal }];
         for (const palette of palettes) {
             for (const options of optionSets) {
-                expect(await api.quantize(image, palette, options)).toEqual(await ac.quantizeWithPalette(image, palette, options));
-                expect(await api.quantizeToIndices(image, palette, options)).toEqual(await ac.quantizeToIndicesWithPalette(image, palette, options));
+                expect(await api.quantize(image, palette, options)).toEqual(await ac.quantize(image, palette, options));
+                expect(plain(await api.quantizeToIndices(image, palette, options))).toEqual(plain(await ac.quantizeToIndices(image, palette, options)));
             }
         }
-        // transparent adds the entry after the palette, as quantizeToIndicesWithPalette does
+        // a Palette matches in its own space, bytes in RGB
+        expect(await api.quantize(image, oklab.bytes)).toEqual(rgbBytes);
+        expect(await api.quantize(image, oklab)).not.toEqual(rgbBytes);
+        // transparent adds an entry after the palette
         const indexed = await api.quantizeToIndices(image, oklab, { transparent: true });
-        expect(indexed).toEqual(await ac.quantizeToIndicesWithPalette(image, oklab, { transparent: true }));
-        expect(indexed.palette.length).toBe(oklab.length + 3);
+        expect(indexed.entries.length).toBe(oklab.bytes.length + 3);
+        expect(indexed.palette.toJSON()).toEqual(oklab.toJSON());
         expect(indexed.transparentIndex).toBe(6);
-        // a Palette keeps its colour space through the call
-        expect(indexed.palette.colorSpace).toBe('oklab');
         // a number still clusters
         expect(await api.quantize(image, 6)).toEqual(await ac.quantize(image, 6));
+    });
+
+    it.each(entries)('refuse colorSpace with a palette, even the palette\'s own (%s)', async (_, api) => {
+        const oklab = await ac.buildPalette(image, 4, { colorSpace: 'oklab' });
+        for (const [palette, colorSpace] of [[oklab, 'oklab'], [oklab, 'rgb'], [oklab.bytes, 'oklab']]) {
+            for (const call of ['quantize', 'quantizeToIndices']) {
+                const error = await codeOf(api[call](image, palette, { colorSpace }));
+                expect(error).toMatchObject({ code: 'invalid-argument', argument: 'options.colorSpace' });
+                expect(error.message).toContain("new Palette(bytes, 'oklab')");
+            }
+        }
     });
 
     it.each(entries)('refuse the clustering options with a palette, naming why (%s)', async (_, api) => {
@@ -53,11 +67,11 @@ describe('quantize(image, palette) and quantizeToIndices(image, palette)', () =>
     });
 
     it.each(entries)('reject a clustering, and what is neither a count nor a palette, as the main entry does (%s)', async (_, api) => {
-        const clustering = await ac.buildClustering(photo);
+        const clustering = await ac.buildClustering(image);
         const asPalette = await codeOf(api.quantize(image, clustering));
         expect(asPalette).toMatchObject({ code: 'invalid-argument', argument: 'palette' });
         expect(asPalette.message).toContain('this is a clustering');
-        expect(await codeOf(api.quantizeToIndices(image, clustering))).toEqual(await codeOf(ac.quantizeToIndicesWithPalette(image, clustering)));
+        expect(await codeOf(api.quantizeToIndices(image, clustering))).toEqual(await codeOf(ac.quantizeToIndices(image, clustering)));
 
         for (const value of [{}, '8', null, undefined]) {
             const error = await codeOf(api.quantize(image, value));
@@ -85,7 +99,7 @@ describe('quantize(image, palette) and quantizeToIndices(image, palette)', () =>
             const indices = palette.slice();
             const pendingIndices = api.quantizeToIndices(image, indices);
             indices.fill(0);
-            expect((await pendingIndices).palette).toEqual(palette);
+            expect((await pendingIndices).palette.bytes).toEqual(palette);
         }
     });
 

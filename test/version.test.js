@@ -9,7 +9,7 @@ import * as ac from '../dist/index.mjs';
 import * as worker from '../dist/worker.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-const image = new Uint8Array(64).map((_, i) => (i * 29) & 255);
+const image = { data: new Uint8Array(64).map((_, i) => (i * 29) & 255), format: 'rgba', width: 4, height: 4 };
 
 describe('version and formatVersion', () => {
 
@@ -19,7 +19,7 @@ describe('version and formatVersion', () => {
         expect(worker.version).toBe(ac.version);
         expect(ac.formatVersion).toBe(3);
         expect(worker.formatVersion).toBe(ac.formatVersion);
-        expect((await (await ac.buildClustering(image)).getClusteringInfo()).formatVersion).toBe(ac.formatVersion);
+        expect((await ac.buildClustering(image)).formatVersion).toBe(ac.formatVersion);
     });
 
     it('are in step with the .wasm and its source: the build checks it, and so does the module', () => {

@@ -20,25 +20,28 @@ describe('unknown image keys', () => {
     });
     it('decoder keys', async () => {
         for (const key of ['channels', 'size', 'depth']) {
-            await expect(buildClustering({ data, format: 'rgba', [key]: 4 })).rejects.toMatchObject(unknown(key, " Take only width and height from a decoder's result."));
+            await expect(buildClustering({ data, format: 'rgba', width: 4, height: 4, [key]: 4 })).rejects.toMatchObject(unknown(key, " Take only width and height from a decoder's result."));
         }
     });
     it('an undefined-valued key is rejected', async () => {
-        await expect(buildClustering({ ...{ data, format: 'rgba', foo: undefined } })).rejects.toMatchObject(unknown('foo'));
+        await expect(buildClustering({ ...{ data, format: 'rgba', width: 4, height: 4, foo: undefined } })).rejects.toMatchObject(unknown('foo'));
     });
-    it('inherited keys, ImageData and bare arrays are fine', async () => {
-        class Img { constructor() {this.data = data; this.format = 'rgba';} get extra() {return 1;} }
+    it('inherited keys and ImageData are fine', async () => {
+        class Img { constructor() {this.data = data; this.format = 'rgba'; this.width = 4; this.height = 4;} get extra() {return 1;} }
         await expect(buildClustering(new Img())).resolves.toBeDefined();
         await expect(buildClustering(new ImageData(new Uint8ClampedArray(data), 4, 4))).resolves.toBeDefined();
-        await expect(buildClustering(data)).resolves.toBeDefined();
+    });
+    it('a misspelt size gets its hint, not just "no width"', async () => {
+        await expect(buildClustering({ data, format: 'rgba', widht: 4, height: 4 })).rejects.toMatchObject(unknown('widht', " Did you mean 'width'?"));
+        await expect(buildClustering({ data, format: 'rgba', width: 4 })).rejects.toMatchObject({ message: expect.stringContaining('it has no height') });
     });
     it('shape checks come first', async () => {
         await expect(buildClustering({ data, format: 'nope', foo: 1 })).rejects.toMatchObject({ message: expect.stringMatching(/^Invalid format/) });
     });
     it('a result carries premultiplied, copied as given', async () => {
-        const base = { data: data.slice(), format: 'rgba', width: 4 };
+        const base = { data: data.slice(), format: 'rgba', width: 4, height: 4 };
         const a = await quantize({ ...base, premultiplied: true }, 4);
-        expect(Object.keys(a)).toEqual(['data', 'format', 'width', 'premultiplied']);
+        expect(Object.keys(a)).toEqual(['data', 'format', 'width', 'height', 'premultiplied']);
         expect(a.premultiplied).toBe(true);
         const b = await quantize({ ...base, premultiplied: false }, 4);
         expect(b.premultiplied).toBe(false);

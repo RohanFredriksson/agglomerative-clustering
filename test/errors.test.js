@@ -2,11 +2,10 @@ import { describe, it, expect, afterAll } from 'vitest';
 import * as ac from '../dist/index.mjs';
 import { createWorker } from '../dist/worker.mjs';
 
-// The methods on Clustering read their receiver, so they run on any bytes through `call`.
-const made = await ac.buildClustering(new Uint8Array(4 * 16).fill(200));
-const cut = (bytes, k) => made.getPalette.call(bytes, k);
-
-const image = new Uint8Array(4 * 16).fill(200);
+const image = { data: new Uint8Array(4 * 16).fill(200), format: 'rgba', width: 4, height: 4 };
+const made = await ac.buildClustering(image);
+// Stored bytes enter through new Clustering, which checks them (synchronously; wrapped here so they reject).
+const cut = async (bytes, k) => new ac.Clustering(bytes).getPalette(k);
 const worker = createWorker();
 afterAll(() => worker.terminate());
 
@@ -21,7 +20,7 @@ describe('errors carry a code', () => {
         ['an invalid image', () => ac.buildPalette('nope', 4), 'invalid-argument'],
         ['an invalid k', () => ac.buildPalette(image, 0), 'invalid-argument'],
         ['an unknown option', () => ac.buildPalette(image, 4, { dither: true }), 'invalid-argument'],
-        ['an invalid palette', () => ac.quantizeWithPalette(image, new Uint8Array(4)), 'invalid-argument'],
+        ['an invalid palette', () => ac.quantize(image, new Uint8Array(4)), 'invalid-argument'],
         ['bytes that are not a clustering', () => cut(new Uint8Array([1, 2, 3, 4, 5]), 2), 'invalid-clustering'],
         ['a clustering from a newer format', () => cut(new Uint8Array([0xAC, 99, 0, 0, 0, 0, 0]), 2), 'unsupported-version'],
     ])('%s', async (_, call, code) => {
@@ -31,16 +30,13 @@ describe('errors carry a code', () => {
     });
 
     it('needs a 3.x clustering for weights', async () => {
-        const v2 = new Uint8Array([0xAC, 2, 0, 8, 1, 2, 3]);
-        expect((await caught(made.getSwatches.call(v2, 1))).code).toBe('unsupported-version');
+        const v2 = new ac.Clustering(new Uint8Array([0xAC, 2, 0, 8, 1, 2, 3]));
+        expect(() => v2.getSwatches(1)).toThrow(expect.objectContaining({ code: 'unsupported-version' }));
     });
 
 });
 
 describe('a worker fails like the main entry', () => {
-
-    // A stored clustering enters through `new Clustering` on the main entry and `worker.load` on a worker.
-    const loaded = async (api, bytes) => api === ac ? new ac.Clustering(bytes) : api.load(bytes);
 
     const cases = [
         ['an invalid k', (api) => api.buildPalette(image, 0)],
@@ -57,22 +53,19 @@ describe('a worker fails like the main entry', () => {
         // checked on the caller's side, before anything is posted, so there is no remote stack to attach as a cause
     });
 
-    // `worker.load` checks the bytes on the caller's side (there is no remote stack to attach as a cause).
+    // A clustering given to the worker's chooseFrom is checked on the caller's side, as the main entry checks it.
     it.each([
-        ['an invalid clustering', new Uint8Array([1, 2, 3, 4, 5])],
-        ['a newer clustering', new Uint8Array([0xAC, 99, 0, 0, 0, 0, 0])],
-    ])('with %s given to load', async (_, bytes) => {
-        const expected = await caught(loaded(ac, bytes));
-        const error = await caught(loaded(worker, bytes));
+        ['stored bytes, not wrapped', new Uint8Array([1, 2, 3, 4, 5])],
+        ['a plain object, not a Clustering', { bytes: new Uint8Array(5) }],
+    ])('with %s given to chooseFrom', async (_, value) => {
+        const expected = await caught(ac.chooseFrom(value, [0, 0, 0], 1));
+        const error = await caught(worker.chooseFrom(value, [0, 0, 0], 1));
         expect(error.message).toBe(expected.message);
         expect(error.code).toBe(expected.code);
         expect(error.argument).toBe(expected.argument);
     });
 
-    it('codes handle and termination errors', async () => {
-        const handle = await worker.cluster(image);
-        await handle.release();
-        expect((await caught(handle.getPalette(2))).code).toBe('invalid-handle');
+    it('codes termination errors', async () => {
         const doomed = createWorker();
         await doomed.terminate();
         expect((await caught(doomed.buildPalette(image, 4))).code).toBe('worker-terminated');
@@ -82,7 +75,7 @@ describe('a worker fails like the main entry', () => {
 });
 
 describe('which argument an error is about', () => {
-    const image = new Uint8Array(64).map((_, i) => (i * 37) & 255);
+    const image = { data: new Uint8Array(64).map((_, i) => (i * 37) & 255), format: 'rgba', width: 4, height: 4 };
     const argumentOf = async (promise) => (await promise.then(() => null, (e) => e))?.argument;
 
     it('names it for programs, in every function, and through the worker', async () => {
@@ -97,11 +90,12 @@ describe('which argument an error is about', () => {
                 expect(await argumentOf(entry.buildPalette(image, 4, { colorSpace: 'lab' }))).toBe('options.colorSpace');
                 expect(await argumentOf(entry.buildPalette(image, 4, { colourSpace: 'oklab' }))).toBe('options.colourSpace');
                 expect(await argumentOf(entry.buildPalette(image, 4, { precision: 9 }))).toBe('options.precision');
-                expect(await argumentOf(entry.quantize(image, 4, { dither: true }))).toBe('options.width');
-                expect(await argumentOf((entry === ac ? cut(new Uint8Array(5), 2) : entry.load(new Uint8Array(5))))).toBe('clustering');
-                expect(await argumentOf(entry.quantizeWithPalette(image, [300, 0, 0]))).toBe('palette');
-                expect(await argumentOf(entry.quantizeWithPalette(image, clustering))).toBe('palette');
-                expect(await argumentOf((entry === ac ? clustering.quantize(image, 4, { onProgress: 5 }) : entry.load(clustering).then((handle) => handle.quantize(image, 4, { onProgress: 5 }))))).toBe('options.onProgress');
+                expect(await argumentOf(entry.quantize(image, 4, { width: 4 }))).toBe('options.width');
+                expect(await argumentOf(entry.quantize(image, [1, 2, 3], { colorSpace: 'oklab' }))).toBe('options.colorSpace');
+                expect(await argumentOf(entry.chooseFrom(new Uint8Array(5), [1, 2, 3], 1))).toBe('clustering');
+                expect(await argumentOf(entry.quantize(image, [300, 0, 0]))).toBe('palette');
+                expect(await argumentOf(entry.quantize(image, clustering))).toBe('palette');
+                expect(await argumentOf(entry.quantize(image, clustering.getPalette(4), { onProgress: 5 }))).toBe('options.onProgress');
             }
         } finally {
             await worker.terminate();
@@ -160,7 +154,7 @@ describe('message wording', () => {
     it('counts bytes and entries in the singular', async () => {
         expect(await message(() => new ac.Clustering(new Uint8Array(1)))).toContain("(1 byte that doesn't start");
         expect(await message(() => new ac.Clustering(new Uint8Array(2)))).toContain('(2 bytes that don\'t start');
-        expect(await message(() => made.chooseFrom(new Uint8Array(3), 2))).toBe('Invalid k: 2 is more than the 1 entry in the palette; use 1 or fewer.');
+        expect(await message(() => ac.chooseFrom(made, new Uint8Array(3), 2))).toBe('Invalid k: 2 is more than the 1 entry in the palette; use 1 or fewer.');
     });
 
     it('calls an empty clustering empty, not a 1.x clustering', async () => {
@@ -171,7 +165,7 @@ describe('message wording', () => {
     });
 
     it('says what to do with 16-bit pixels', async () => {
-        for (const call of [() => ac.buildPalette({ data: new Uint16Array(16), format: 'rgba' }, 2), () => ac.buildPalette(new Uint16Array(16), 2)]) {
+        for (const call of [() => ac.buildPalette({ data: new Uint16Array(16), format: 'rgba', width: 2, height: 2 }, 2), () => ac.buildPalette(new Uint16Array(16), 2)]) {
             expect(await message(call)).toContain('Uint8Array.from(data, (v) => v >> 8)');
         }
         // other arrays don't get the advice

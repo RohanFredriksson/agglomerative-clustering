@@ -28,19 +28,19 @@ const huge = () => {
 describe('running out of memory', () => {
 
     it('fails with a coded error that says what to do, and later calls still work', async () => {
-        const expected = await buildPalette(normal, 16);
+        const expected = (await buildPalette(normal, 16)).toJSON();
         const image = huge();
         const error = await buildPalette(image, 16).catch((e) => e);
         expect(error.code).toBe('out-of-memory');
         expect(error.message).toContain('precision: 6');
         // A large image is told to shrink first (found by the sixth round: the advice was only precision, which may already be low).
         expect(error.message).toContain('Scale the image down');
-        expect(await buildPalette(normal, 16)).toEqual(expected);
+        expect((await buildPalette(normal, 16)).toJSON()).toEqual(expected);
 
         // The same through the sliced path used for signal and onProgress.
         const sliced = await buildPalette(image, 16, { onProgress: () => {} }).catch((e) => e);
         expect(sliced.code).toBe('out-of-memory');
-        expect(await buildPalette(normal, 16)).toEqual(expected);
+        expect((await buildPalette(normal, 16)).toJSON()).toEqual(expected);
     }, timeLimit(240000));
 
 });

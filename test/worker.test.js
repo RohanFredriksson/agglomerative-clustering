@@ -5,12 +5,14 @@ import * as ac from '../dist/index.mjs';
 import * as dropIn from '../dist/worker.mjs';
 import { createWorker } from '../dist/worker.mjs';
 import { timeLimit } from './timeout.js';
+import { plain } from './image.js';
 
 const width = 32, height = 24;
-const image = new Uint8Array(width * height * 4);
+const bytes = new Uint8Array(width * height * 4);
+const image = { data: bytes, format: 'rgba', width, height };
 for (let p = 0; p < width * height; p++) {
     const x = p % width, y = Math.floor(p / width);
-    image.set([x * 8, y * 10, (x * y) & 255, x % 9 === 0 ? 0 : x % 4 === 0 ? 100 : 255], p * 4);
+    bytes.set([x * 8, y * 10, (x * y) & 255, x % 9 === 0 ? 0 : x % 4 === 0 ? 100 : 255], p * 4);
 }
 
 const worker = createWorker();
@@ -18,7 +20,7 @@ afterAll(() => worker.terminate());
 
 describe('a worker gives the same results as the main entry', () => {
 
-    const raw = { data: image, format: 'rgba', width, height };
+    const raw = image;
 
     it('dithers with every method like the main entry', async () => {
         for (const dither of ['atkinson', 'ordered', { method: 'ordered', steps: 8 }]) {
@@ -29,26 +31,22 @@ describe('a worker gives the same results as the main entry', () => {
     it('for clusterings, palettes, weights and info', async () => {
         const options = { colorSpace: 'oklab', precision: 6 };
         const clustering = await worker.buildClustering(image, options);
-        expect(clustering).toEqual(await ac.buildClustering(image, options));
-        expect(await worker.buildPalette(image, 12, options)).toEqual(await ac.buildPalette(image, 12, options));
-        const loaded = await worker.load(clustering);
-        try {
-            expect(await loaded.getPalette(7)).toEqual(await clustering.getPalette(7));
-            expect(await loaded.getSwatches(7)).toEqual(await clustering.getSwatches(7));
-            expect(await loaded.getClusteringInfo()).toEqual(await clustering.getClusteringInfo());
-        } finally {await loaded.release();}
+        expect(clustering).toBeInstanceOf(ac.Clustering);
+        expect(clustering.toJSON()).toEqual((await ac.buildClustering(image, options)).toJSON());
+        expect((await worker.buildPalette(image, 12, options)).toJSON()).toEqual((await ac.buildPalette(image, 12, options)).toJSON());
+        // the clustering crosses as a value: its cuts run here, with no call to the worker
+        expect(plain(clustering.getSwatches(7))).toEqual(plain((await ac.buildClustering(image, options)).getSwatches(7)));
     });
 
     it('for mapped images, in the type they were given', async () => {
         const clustering = await ac.buildClustering(image);
-        const palette = await ac.buildPalette(image, 5);
+        const palette = await ac.buildPalette(image, 5, { colorSpace: 'oklab' });
         expect(await worker.quantize(image, 8)).toEqual(await ac.quantize(image, 8));
         expect(await worker.quantize(raw, 8, { dither: true })).toEqual(await ac.quantize(raw, 8, { dither: true }));
-        const loaded = await worker.load(clustering);
-        try {expect(await loaded.quantize(raw, 6)).toEqual(await clustering.quantize(raw, 6));} finally {await loaded.release();}
-        expect(await worker.quantizeWithPalette(image, palette, { colorSpace: 'oklab' })).toEqual(await ac.quantizeWithPalette(image, palette, { colorSpace: 'oklab' }));
+        expect(await worker.quantize(raw, clustering.getPalette(6))).toEqual(await ac.quantize(raw, clustering.getPalette(6)));
+        expect(await worker.quantize(image, palette)).toEqual(await ac.quantize(image, palette));
 
-        const imageData = new ImageData(new Uint8ClampedArray(image), width, height);
+        const imageData = new ImageData(new Uint8ClampedArray(bytes), width, height);
         const result = await worker.quantize(imageData, 8, { dither: 0.5 });
         expect(result).toBeInstanceOf(ImageData);
         expect([result.width, result.height]).toEqual([width, height]);
@@ -58,108 +56,60 @@ describe('a worker gives the same results as the main entry', () => {
     it('for indexed output', async () => {
         const clustering = await ac.buildClustering(image);
         const palette = await ac.buildPalette(image, 5);
-        expect(await worker.quantizeToIndices(raw, 300, { transparent: true })).toEqual(await ac.quantizeToIndices(raw, 300, { transparent: true }));
-        const loaded = await worker.load(clustering);
-        try {expect(await loaded.quantizeToIndices(image, 6)).toEqual(await clustering.quantizeToIndices(image, 6));} finally {await loaded.release();}
-        expect(await worker.quantizeToIndicesWithPalette(image, palette)).toEqual(await ac.quantizeToIndicesWithPalette(image, palette));
+        expect(plain(await worker.quantizeToIndices(raw, 300, { transparent: true }))).toEqual(plain(await ac.quantizeToIndices(raw, 300, { transparent: true })));
+        expect(plain(await worker.quantizeToIndices(image, clustering.getPalette(6)))).toEqual(plain(await ac.quantizeToIndices(image, clustering.getPalette(6))));
+        expect(plain(await worker.quantizeToIndices(image, palette))).toEqual(plain(await ac.quantizeToIndices(image, palette)));
     });
 
     it('for many calls at once', async () => {
         const ks = Array.from({ length: 20 }, (_, i) => i + 1);
         const results = await Promise.all(ks.map((k) => worker.buildPalette(image, k)));
-        for (const [i, k] of ks.entries()) {expect(results[i]).toEqual(await ac.buildPalette(image, k));}
+        for (const [i, k] of ks.entries()) {expect(results[i].toJSON()).toEqual((await ac.buildPalette(image, k)).toJSON());}
     });
 
     it('and the same errors', async () => {
         await expect(worker.quantize(image, 0)).rejects.toThrow('Invalid k');
-        await expect(worker.buildClustering({ data: image, format: 'argb' })).rejects.toThrow('Invalid format');
+        await expect(worker.buildClustering({ ...image, format: 'argb' })).rejects.toThrow('Invalid format');
         await expect(worker.buildClustering(null)).rejects.toThrow('Invalid image');
-        await expect(worker.load(new Uint8Array(5))).rejects.toThrow('Invalid clustering');
+        await expect(worker.chooseFrom(new Uint8Array(5), [0, 0, 0], 1)).rejects.toThrow('Invalid clustering');
         await expect(worker.quantize(image, 4, { colour: 'rgb' })).rejects.toThrow("Invalid option 'colour'");
     });
 
 });
 
-describe('handles', () => {
+describe('values cross both ways', () => {
 
-    it('keep an image and its clustering in the worker', async () => {
-        const handle = await worker.cluster(image, { colorSpace: 'oklab' });
-        const clustering = await ac.buildClustering(image, { colorSpace: 'oklab' });
-        expect(await handle.getClustering()).toEqual(clustering);
-        expect(await handle.getPalette(9)).toEqual(await clustering.getPalette(9));
-        expect(await handle.getSwatches(9)).toEqual(await clustering.getSwatches(9));
-        expect(await handle.getClusteringInfo()).toEqual(await clustering.getClusteringInfo());
-        expect(await handle.quantize(9, { dither: true, width })).toEqual(await clustering.quantize(image, 9, { dither: true, width }));
-        expect(await handle.quantizeToIndices(9, { transparent: true })).toEqual(await clustering.quantizeToIndices(image, 9, { transparent: true }));
-        await handle.release();
-        await expect(handle.getPalette(2)).rejects.toThrow('released');
-    });
-
-    it('release through Symbol.asyncDispose, and releasing twice is harmless', async () => {
-        const handle = await worker.cluster(image);
-        if (typeof Symbol.asyncDispose === 'symbol') {
-            await handle[Symbol.asyncDispose]();
-            await expect(handle.getPalette(2)).rejects.toThrow('released');
-        }
-        await handle.release();
-        await handle.release();
-    });
-
-    it('map the kept image with a palette of your own', async () => {
-        const handle = await worker.cluster(image);
-        const palette = await ac.buildPalette(image, 6);
-        expect(await handle.quantizeWithPalette(palette, { dither: true, width })).toEqual(await ac.quantizeWithPalette(image, palette, { dither: true, width }));
-        expect(await handle.quantizeToIndicesWithPalette(palette, { transparent: true })).toEqual(await ac.quantizeToIndicesWithPalette(image, palette, { transparent: true }));
-        await expect(handle.quantizeWithPalette(new Uint8Array(4))).rejects.toMatchObject({ code: 'invalid-argument' });
-        const aborted = new AbortController();
-        aborted.abort();
-        await expect(handle.quantizeWithPalette(palette, { signal: aborted.signal })).rejects.toMatchObject({ name: 'AbortError' });
-        await handle.release();
-    });
-
-    it('map with their own palette in the space they were clustered in, unless told otherwise', async () => {
+    it('a palette keeps its colour space, and maps in it', async () => {
         // A smooth, photo-like image: nearest-colour matching differs between RGB and OKLab here (it would not for a few
         // well-separated colours, which would make this test pass for the wrong reason).
         const w = 80, h = 60, photo = new Uint8Array(w * h * 4);
         let seed = 3; const rnd = () => {seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296;};
         for (let p = 0; p < w * h; p++) {const x = p % w, y = Math.floor(p / w); photo.set([x * 3 + rnd() * 8, y * 4 + rnd() * 8, 128 + 100 * Math.sin(x / 9 + y / 13) + rnd() * 8, 255], p * 4);}
+        const picture = { data: photo, format: 'rgba', width: w, height: h };
 
-        const handle = await worker.cluster(photo, { colorSpace: 'oklab' });
-        const palette = await handle.getPalette(12);
-        const inOklab = await ac.quantizeWithPalette(photo, palette, { colorSpace: 'oklab' });
-        const inRgb = await ac.quantizeWithPalette(photo, palette, { colorSpace: 'rgb' });
+        const clustering = await worker.buildClustering(picture, { colorSpace: 'oklab' });
+        const palette = clustering.getPalette(12);
+        expect(palette.colorSpace).toBe('oklab');
+        const inOklab = await ac.quantize(picture, palette);
+        const inRgb = await ac.quantize(picture, palette.bytes);
         expect(inOklab).not.toEqual(inRgb);                                                 // the test can tell the spaces apart
-        // The handle's own palette maps to the same image as handle.quantize, and to OKLab matching.
-        expect(await handle.quantizeWithPalette(palette)).toEqual(await handle.quantize(12));
-        expect(await handle.quantizeWithPalette(palette)).toEqual(inOklab);
-        expect((await handle.quantizeToIndicesWithPalette(palette)).indices).toEqual((await ac.quantizeToIndicesWithPalette(photo, palette, { colorSpace: 'oklab' })).indices);
-        // Naming a space wins; invalid options are still rejected, not replaced by the default.
-        expect(await handle.quantizeWithPalette(palette, { colorSpace: 'rgb' })).toEqual(inRgb);
-        expect(await handle.quantizeWithPalette(palette, { colorSpace: undefined })).toEqual(inOklab);
-        await expect(handle.quantizeWithPalette(palette, new Map())).rejects.toMatchObject({ code: 'invalid-argument' });
-        await handle.release();
-
-        // Plain bytes carry no space, so they are matched in the handle's own; a Palette knows its own, which wins over the handle's.
-        const rgbHandle = await worker.cluster(photo);
-        expect(await rgbHandle.quantizeWithPalette(new Uint8Array(palette))).toEqual(inRgb);
-        expect(await rgbHandle.quantizeWithPalette(palette)).toEqual(inOklab);
-        await rgbHandle.release();
+        expect(await worker.quantize(picture, palette)).toEqual(inOklab);
+        expect(await worker.quantize(picture, 12, { colorSpace: 'oklab' })).toEqual(inOklab);
+        expect(await worker.quantize(picture, palette.bytes)).toEqual(inRgb);
+        expect((await worker.quantizeToIndices(picture, palette)).indices).toEqual((await ac.quantizeToIndices(picture, palette)).indices);
     });
 
-    it('give results in the type of the image they were made from', async () => {
-        const imageData = new ImageData(new Uint8ClampedArray(image), width, height);
-        const handle = await worker.cluster(imageData);
-        const result = await handle.quantize(4, { dither: true });
+    it('a mapped image comes back in the type it was given', async () => {
+        const imageData = new ImageData(new Uint8ClampedArray(bytes), width, height);
+        const result = await worker.quantize(imageData, 4, { dither: true });
         expect(result).toBeInstanceOf(ImageData);
         expect(new Uint8Array(result.data.buffer)).toEqual(new Uint8Array((await ac.quantize(imageData, 4, { dither: true })).data.buffer));
-        const rawHandle = await worker.cluster({ data: image, format: 'rgba', width });
-        expect(await rawHandle.quantize(4)).toEqual(await ac.quantize({ data: image, format: 'rgba', width }, 4));
-        await handle.release();
-        await rawHandle.release();
+        expect(await worker.quantize(image, 4)).toEqual(await ac.quantize(image, 4));
     });
 
-    it('report clustering errors when created', async () => {
-        await expect(worker.cluster(image, { precision: 9 })).rejects.toThrow('Invalid precision');
+    it('has no handles: cluster and load are gone', () => {
+        expect(worker.cluster).toBeUndefined();
+        expect(worker.load).toBeUndefined();
     });
 
 });
@@ -167,33 +117,34 @@ describe('handles', () => {
 describe('createWorker', () => {
 
     it('copies inputs by default, and transfers them with transfer: true', async () => {
-        const copy = image.slice();
+        const copy = { ...image, data: bytes.slice() };
         await worker.buildPalette(copy, 4);
-        expect(copy.length).toBe(image.length);
+        expect(copy.data.length).toBe(bytes.length);
         const moving = createWorker({ transfer: true });
-        const transferred = image.slice();
-        expect(await moving.buildPalette(transferred, 4)).toEqual(await ac.buildPalette(image, 4));
-        expect(transferred.length).toBe(0);
+        const transferred = { ...image, data: bytes.slice() };
+        expect((await moving.buildPalette(transferred, 4)).toJSON()).toEqual((await ac.buildPalette(image, 4)).toJSON());
+        expect(transferred.data.length).toBe(0);
         await moving.terminate();
     });
 
     it('with transfer: true, copies images that are only part of their buffer, or whose buffer cannot be transferred', async () => {
         const moving = createWorker({ transfer: true });
         // A view into a larger buffer: transferring the buffer would empty the caller's other views of it.
-        const shared = new Uint8Array(image.length * 2);
-        shared.set(image);
-        shared.set(image, image.length);
-        const [first, second] = [shared.subarray(0, image.length), shared.subarray(image.length)];
-        expect(await moving.buildPalette(first, 4)).toEqual(await ac.buildPalette(image, 4));
-        expect([first.length, second.length]).toEqual([image.length, image.length]);
-        expect(second).toEqual(image);
+        const shared = new Uint8Array(bytes.length * 2);
+        shared.set(bytes);
+        shared.set(bytes, bytes.length);
+        const [first, second] = [shared.subarray(0, bytes.length), shared.subarray(bytes.length)];
+        expect((await moving.buildPalette({ ...image, data: first }, 4)).toJSON()).toEqual((await ac.buildPalette(image, 4)).toJSON());
+        expect([first.length, second.length]).toEqual([bytes.length, bytes.length]);
+        expect(second).toEqual(bytes);
         // Small Node Buffers share a pool that can never be transferred.
-        const pooled = Buffer.from(image.subarray(0, 64));
-        expect(await moving.buildPalette(pooled, 2)).toEqual(await ac.buildPalette(new Uint8Array(pooled), 2));
+        const pooled = Buffer.from(bytes.subarray(0, 64));
+        const small = (data) => ({ data, format: 'rgba', width: 4, height: 4 });
+        expect((await moving.buildPalette(small(pooled), 2)).toJSON()).toEqual((await ac.buildPalette(small(new Uint8Array(pooled)), 2)).toJSON());
         expect(pooled.length).toBe(64);
-        // A buffer of its own is still transferred, also when kept by a handle.
-        const own = image.slice();
-        await (await moving.cluster(own)).release();
+        // A buffer of its own is still transferred.
+        const own = bytes.slice();
+        await moving.buildClustering({ ...image, data: own });
         expect(own.length).toBe(0);
         await moving.terminate();
     });
@@ -202,7 +153,7 @@ describe('createWorker', () => {
         const first = await dropIn.buildPalette(image, 4);
         await dropIn.terminate();
         await dropIn.terminate();
-        expect(await dropIn.buildPalette(image, 4)).toEqual(first);
+        expect((await dropIn.buildPalette(image, 4)).toJSON()).toEqual(first.toJSON());
         await dropIn.terminate();
     });
 
@@ -210,10 +161,11 @@ describe('createWorker', () => {
         // The worker entry runs the main entry's own checks before posting (test/worker-validation.test.js compares them all),
         // so a function, Symbol or class where an option, k or a palette belongs never reaches structured cloning: every value
         // that passes the checks can be posted, which leaves the "cannot be sent" error as a safety net with no way in.
+        const clustering = await ac.buildClustering(image);
         const cases = [
             [() => worker.buildPalette(image, 4, { bogus: () => {} }), 'options.bogus', "Invalid option 'bogus'"],
             [() => worker.buildPalette(image, Symbol('k')), 'k', 'Invalid k: '],
-            [() => worker.quantizeWithPalette(image, class Palette {}), 'palette', 'Invalid palette: '],
+            [() => worker.chooseFrom(clustering, class Palette {}, 2), 'palette', 'Invalid palette: '],
         ];
         for (const [bad, argument, start] of cases) {
             const error = await bad().catch((caught) => caught);
@@ -222,15 +174,7 @@ describe('createWorker', () => {
             expect(error.message).not.toContain('cannot be sent');
         }
         await expect(worker.buildPalette(Promise.resolve(image), 4)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'image' });
-        const handle = await worker.cluster(image);
-        try {
-            const error = await handle.quantize(Symbol('k')).catch((caught) => caught);
-            expect(error).toMatchObject({ code: 'invalid-argument', argument: 'k' });
-            expect(error.message.startsWith('Invalid k: ')).toBe(true);
-        } finally {
-            await handle.release();
-        }
-        expect(await worker.buildPalette(image, 4)).toEqual(await ac.buildPalette(image, 4));
+        expect((await worker.buildPalette(image, 4)).toJSON()).toEqual((await ac.buildPalette(image, 4)).toJSON());
     });
 
     it('validates its options', () => {
@@ -280,65 +224,62 @@ describe('the drop-in module', () => {
         expect(await dropIn.quantize(image, 6)).toEqual(await ac.quantize(image, 6));
     });
 
+    it('settles init when the worker\'s module is ready', async () => {
+        const fresh = createWorker();
+        try {
+            await expect(fresh.init()).resolves.toBeUndefined();
+        } finally {
+            await fresh.terminate();
+        }
+    });
+
     it('never keeps a Node process alive while idle', async () => {
         const script = `import { buildPalette } from ${JSON.stringify(new URL('../dist/worker.mjs', import.meta.url).href)};
-            console.log((await buildPalette(new Uint8Array([1, 2, 3, 255, 200, 100, 0, 255]), 2)).length);`;
+            console.log((await buildPalette({ data: new Uint8Array([1, 2, 3, 255, 200, 100, 0, 255]), format: 'rgba', width: 2, height: 1 }, 2)).size);`;
         const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { timeout: timeLimit(20_000) });
-        expect(stdout.trim()).toBe('6');
+        expect(stdout.trim()).toBe('2');
     }, timeLimit(30_000));
 
 });
 
-describe('worker handles: chooseFrom and an image passed as k', () => {
+describe('chooseFrom in a worker', () => {
     let seed = 11;
     const threads = new Uint8Array(120 * 3).map(() => (seed = (seed * 16807) % 2147483647) % 256);
     const failure = (promise) => promise.then(() => null, (error) => error);
 
-    it('handle.chooseFrom equals clustering.chooseFrom', async () => {
-        const handle = await worker.cluster(image);
+    it('gives what the main entry gives', async () => {
         const clustering = await ac.buildClustering(image);
         for (const options of [undefined, { colorSpace: 'rgb' }, { colorSpace: 'oklab' }]) {
-            const got = await handle.chooseFrom(threads, 8, options);
-            expect(got).toEqual(await clustering.chooseFrom(threads, 8, options));
+            const got = await worker.chooseFrom(clustering, threads, 8, options);
+            expect(plain(got)).toEqual(plain(await ac.chooseFrom(clustering, threads, 8, options)));
             expect(got.palette).toBeInstanceOf(ac.Palette);
             expect(got.palette.colorSpace).toBe('rgb');
         }
-        await handle.release();
+        // the result keeps the space of the palette it was chosen from
+        const oklab = new ac.Palette(threads, 'oklab');
+        expect((await worker.chooseFrom(clustering, oklab, 8)).palette.colorSpace).toBe('oklab');
     });
 
-    it('handle.chooseFrom errors match the main entry', async () => {
-        const handle = await worker.cluster(image);
+    it('rejects as the main entry does', async () => {
         const clustering = await ac.buildClustering(image);
         const cases = [
-            (c) => c.chooseFrom(new Uint8Array(0), 1),
-            (c) => c.chooseFrom(new Uint8Array(7), 1),
-            (c) => c.chooseFrom(threads, 0),
-            (c) => c.chooseFrom(threads, 2.5),
-            (c) => c.chooseFrom(threads, '4'),
-            (c) => c.chooseFrom(threads, 121),
-            (c) => c.chooseFrom(threads, 4, { colorSpace: 'lab' }),
-            (c) => c.chooseFrom(threads, 4, { onProgress() {} }),
-            (c) => c.chooseFrom(threads, 4, { dither: true }),
+            (c) => c.chooseFrom(clustering, new Uint8Array(0), 1),
+            (c) => c.chooseFrom(clustering, new Uint8Array(7), 1),
+            (c) => c.chooseFrom(clustering, threads, 0),
+            (c) => c.chooseFrom(clustering, threads, 2.5),
+            (c) => c.chooseFrom(clustering, threads, '4'),
+            (c) => c.chooseFrom(clustering, threads, 121),
+            (c) => c.chooseFrom(clustering, threads, 4, { colorSpace: 'lab' }),
+            (c) => c.chooseFrom(clustering, threads, 4, { onProgress() {} }),
+            (c) => c.chooseFrom(clustering, threads, 4, { dither: true }),
+            (c) => c.chooseFrom(clustering.bytes, threads, 4),
+            (c) => c.chooseFrom(clustering.toJSON(), threads, 4),
         ];
         for (const call of cases) {
-            const expected = await failure(call(clustering));
-            const error = await failure(call(handle));
+            const expected = await failure(call(ac));
+            const error = await failure(call(worker));
             expect(error, String(call)).not.toBeNull();
             expect(error).toMatchObject({ code: expected.code, argument: expected.argument, message: expected.message });
         }
-        await handle.release();
-    });
-
-    it('an image handle given an image for k says so', async () => {
-        const handle = await worker.cluster(image);
-        const images = [new Uint8Array(16), { data: new Uint8Array(16), format: 'rgba', width: 2, height: 2 }, new ImageData(2, 2)];
-        for (const method of ['quantize', 'quantizeToIndices']) {
-            for (const given of images) {
-                const error = await failure(handle[method](given, 4));
-                expect(error).toMatchObject({ code: 'invalid-argument', argument: 'k' });
-                expect(error.message).toMatch(/this handle holds an image \(from worker\.cluster\).*worker\.load/);
-            }
-        }
-        await handle.release();
     });
 });

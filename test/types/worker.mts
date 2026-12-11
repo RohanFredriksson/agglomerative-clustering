@@ -1,7 +1,8 @@
 // See main.mts.
-import { createWorker, init, buildPalette, quantize, quantizeToIndices, terminate } from 'agglomerative-clustering/worker';
+import { createWorker, init, buildPalette, buildClustering, quantize, quantizeToIndices, chooseFrom, terminate } from 'agglomerative-clustering/worker';
 import { Palette, Clustering } from 'agglomerative-clustering/worker';
-import type { PaletteChoice, AgglomerativeWorker, ClusteringHandle, LoadedClusteringHandle, ImageLike, ErrorCode, CodedError, ProgressOptions, InitOptions, SharedInitOptions, WorkerOptions } from 'agglomerative-clustering/worker';
+import type { PaletteChoice, AgglomerativeWorker, ImageLike, ErrorCode, CodedError, ProgressOptions, InitOptions, SharedInitOptions, WorkerOptions, Engine, SavedClustering } from 'agglomerative-clustering/worker';
+import * as mainEntry from 'agglomerative-clustering';
 
 declare const imageData: ImageData;
 declare const bytes: Uint8Array;
@@ -18,62 +19,52 @@ async function main() {
     await init(shared);
     // @ts-expect-error A worker's own init takes no script: it is chosen with createWorker({ script }).
     await worker.init({ script: 'x.mjs' });
-    const handle: ClusteringHandle<ImageData> = await worker.cluster(imageData, { signal: controller.signal, onProgress: (p) => void p });
-    const q: ImageData = await handle.quantize(8, { dither: true, signal: controller.signal, onProgress: (p) => void p });
-    const palette: Palette = await handle.getPalette(8);
-    const info = await handle.getClusteringInfo();
-    const mse: Float64Array = info.mse;
-    const indexed = await handle.quantizeToIndices(16, { transparent: 128 });
-    const edited: ImageData = await handle.quantizeWithPalette(palette, { dither: true, signal: controller.signal });
-    await worker.quantizeToIndicesWithPalette(imageData, palette, { onProgress: (p) => void p });
-    const editedIndexed = await handle.quantizeToIndicesWithPalette(palette, { transparent: true });
-    void [edited, editedIndexed];
-    const choice: PaletteChoice = await handle.chooseFrom(new Uint8Array(36), 12);
-    void choice;
-    // @ts-expect-error an image handle maps with quantize(k): the image is the one it holds
-    await handle.quantize(imageData, 4);
-    await handle.release();
+
+    // A clustering from a worker cuts on this thread, synchronously.
+    const clustering: Clustering = await worker.buildClustering(imageData, { signal: controller.signal, onProgress: (p) => void p });
+    const palette: Palette = clustering.getPalette(8);
+    const mse: Float64Array = clustering.getClusteringInfo().mse;
+    const q: ImageData = await worker.quantize(imageData, palette, { dither: true, signal: controller.signal, onProgress: (p) => void p });
+    const indexed = await worker.quantizeToIndices(imageData, clustering.getPalette(15), { transparent: 128 });
+    const choice: PaletteChoice = await worker.chooseFrom(clustering, new Uint8Array(36), 12);
+    const sharedChoice: PaletteChoice = await chooseFrom(clustering, new Uint8Array(36), 12, { colorSpace: 'oklab' });
+    const saved: SavedClustering = clustering.toJSON();
+    void [choice, sharedChoice, saved];
     await terminate();
 
     // The result type follows the input type, as in the main entry.
     const x: ImageData = await quantize(imageData, 4, { signal: controller.signal });
-    const y: Uint8Array = await quantize(bytes, 4);
     const z = await quantizeToIndices(imageData, 4, { transparent: true });
     const p: Palette = await buildPalette(imageData, 4);
-    const stored: Clustering = await handle.getClustering();
+    const fromShared: Clustering = await buildClustering(imageData);
     await init();
     const code: ErrorCode = 'worker-terminated';
     const e = null as unknown as CodedError;
     const run: ProgressOptions = {};
     const o: InitOptions = {};
-    const like: ImageLike = bytes;
-    // A clustering from the worker entry has the main entry's methods (they run on this thread).
-    const cut: Palette = await stored.getPalette(4);
-    const mapped: ImageData = await stored.quantize(imageData, 4);
-    const loaded: LoadedClusteringHandle = await worker.load(stored);
-    const loadedMapped: ImageData = await loaded.quantize(imageData, 4);
-    const loadedBytes: Uint8Array = await loaded.quantize(bytes, 4, { colorSpace: 'rgb' });
-    const loadedIndexed = await loaded.quantizeToIndices(bytes, 4, { transparent: true });
-    await loaded.getPalette(4);
-    void [loadedMapped, loadedBytes, loadedIndexed];
-    void [stored, new Palette(bytes, 'oklab'), q, palette, mse, indexed, x, y, z, p, code, e, run, o, like, cut, mapped];
+    const like: ImageLike = imageData;
+    void [fromShared, new Palette(bytes, 'oklab'), q, palette, mse, indexed, x, z, p, code, e, run, o, like];
 }
 
-// @ts-expect-error a loaded handle takes the image, then k
-declare const loadedHandle: LoadedClusteringHandle; loadedHandle.quantize(4);
-// @ts-expect-error a loaded handle has no getClustering
-loadedHandle.getClustering();
-// @ts-expect-error getInfo was renamed
-declare const h: ClusteringHandle; h.getInfo();
+// A worker and the main entry are both an Engine, so a helper can take either.
+async function helper(engine: Engine) { return engine.buildPalette(imageData, 8); }
+declare const someWorker: AgglomerativeWorker;
+helper(someWorker);
+helper(mainEntry);
+// @ts-expect-error handles are gone: a worker has no cluster
+someWorker.cluster(imageData);
+// @ts-expect-error nor load
+someWorker.load(bytes);
 void main;
 
-// The palette forms of quantize and quantizeToIndices (4.4.0), on a worker and in the shared worker.
+// The palette forms of quantize and quantizeToIndices, on a worker and in the shared worker.
 async function paletteForms(worker: AgglomerativeWorker, palette: Palette, choice: number | Palette) {
     const mapped: ImageData = await worker.quantize(imageData, palette, { dither: true });
-    const shared: Uint8Array = await quantize(bytes, palette);
     const indexed = await quantizeToIndices(imageData, choice, { transparent: true });
     const fromWorker = await worker.quantizeToIndices(imageData, palette);
-    void mapped; void shared; void indexed; void fromWorker;
+    void mapped; void indexed; void fromWorker;
+    // @ts-expect-error a bare Uint8Array is not an image
+    await quantize(bytes, palette);
     // @ts-expect-error nothing is clustered with a palette
     await worker.quantize(imageData, palette, { precision: 6 });
     // @ts-expect-error nothing is clustered with a palette

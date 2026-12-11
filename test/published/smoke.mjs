@@ -31,37 +31,36 @@ try {
     console.log(`agglomerative-clustering@${wanted} is ${installed}, on Node ${process.versions.node}, ${process.platform}:`);
 
     // Pixels with a few distinct colours, the same in every check.
-    const pixels = 'const px = new Uint8Array(64 * 4); for (let i = 0; i < 64; i++) px.set([(i * 37) & 255, (i * 91) & 255, (i * 13) & 255, 255], i * 4);';
+    const pixels = "const data = new Uint8Array(64 * 4); for (let i = 0; i < 64; i++) data.set([(i * 37) & 255, (i * 91) & 255, (i * 13) & 255, 255], i * 4); const px = { data, format: 'rgba', width: 8, height: 8 };";
 
     writeFileSync(join(project, 'esm.mjs'), `${pixels}
-import { version, buildPalette, buildSwatches, quantizeToIndices, Palette, Clustering, buildClustering, init } from 'agglomerative-clustering';
+import { version, buildPalette, quantizeToIndices, Palette, Clustering, buildClustering, init } from 'agglomerative-clustering';
 await init();
 if (version !== ${JSON.stringify(installed)}) throw new Error('version is ' + version);
 const palette = await buildPalette(px, 4, { colorSpace: 'oklab' });
-if (!(palette instanceof Palette) || palette.colorSpace !== 'oklab' || palette.length !== 12) throw new Error('palette');
-const { shares } = await buildSwatches(px, 4);
+if (!(palette instanceof Palette) || palette.colorSpace !== 'oklab' || palette.size !== 4) throw new Error('palette');
+const clustering = await buildClustering(px);
+if (!(clustering instanceof Clustering)) throw new Error('clustering');
+const { shares } = clustering.getSwatches(4);
 if (Math.abs(shares.reduce((a, b) => a + b) - 1) > 1e-9) throw new Error('shares');
-if (!((await buildClustering(px)) instanceof Clustering)) throw new Error('clustering');
 const indexed = await quantizeToIndices(px, 4);
-console.log('version ' + version + ', ' + palette.length / 3 + ' colours, ' + indexed.indices.length + ' indices');
+console.log('version ' + version + ', ' + palette.size + ' colours, ' + indexed.indices.length + ' indices');
 `);
     check('ES module import', () => run(process.execPath, ['esm.mjs'], project).trim());
 
     writeFileSync(join(project, 'cjs.cjs'), `${pixels}
 const ac = require('agglomerative-clustering');
-ac.buildPalette(px, 3).then((palette) => console.log(palette.length / 3 + ' colours from require()'));
+ac.buildPalette(px, 3).then((palette) => console.log(palette.size + ' colours from require()'));
 `);
     check('CommonJS require', () => run(process.execPath, ['cjs.cjs'], project).trim());
 
     writeFileSync(join(project, 'worker.mjs'), `${pixels}
 import { createWorker } from 'agglomerative-clustering/worker';
 const worker = createWorker();
-const handle = await worker.cluster(px, { colorSpace: 'oklab' });
-const palette = await handle.getPalette(4);
-await handle.release();
+const palette = (await worker.buildClustering(px, { colorSpace: 'oklab' })).getPalette(4);
 await worker.terminate();
 if (palette.colorSpace !== 'oklab') throw new Error('palette lost its colour space in the worker');
-console.log(palette.length / 3 + ' colours from a worker thread');
+console.log(palette.size + ' colours from a worker thread');
 `);
     check('worker entry (a worker thread)', () => run(process.execPath, ['worker.mjs'], project).trim());
 
@@ -78,13 +77,15 @@ console.log('loaded from the exported .wasm (' + readFileSync(path).length + ' b
     writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, module: 'nodenext', moduleResolution: 'nodenext', target: 'es2022', noEmit: true, skipLibCheck: false, lib: ['es2022', 'dom'] }, files: ['types.mts'] }));
     writeFileSync(join(project, 'types.mts'), `
 import { buildPalette, buildClustering, Clustering, Palette, type ErrorArgument } from 'agglomerative-clustering';
-import { createWorker, type ClusteringHandle } from 'agglomerative-clustering/worker';
-declare const bytes: Uint8Array;
-const palette: Palette = await buildPalette(bytes, 8);
-const clustering: Clustering = await buildClustering(bytes);
-const handle: ClusteringHandle = await createWorker().cluster(bytes);
+import { createWorker, type AgglomerativeWorker } from 'agglomerative-clustering/worker';
+declare const data: Uint8Array;
+const image = { data, format: 'rgba' as const, width: 8, height: 8 };
+const palette: Palette = await buildPalette(image, 8);
+const clustering: Clustering = await buildClustering(image);
+const worker: AgglomerativeWorker = createWorker();
+const cut: Palette = clustering.getPalette(4);
 const which: ErrorArgument = 'options.colorSpace';
-void [palette, clustering, handle, which];
+void [palette, clustering, worker, cut, which];
 `);
     check('TypeScript against the shipped declarations', () => {run(npx, ['tsc', '-p', '.'], project); return 'strict, nodenext';});
 } finally {

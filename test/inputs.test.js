@@ -1,5 +1,5 @@
 // Inputs that exploratory testing of 3.0.0-beta.1 found handled badly: arrays changed after the call returned, a
-// clustering or palette passed as the image, objects from another realm, detached buffers, empty palettes, and widths
+// clustering or palette passed as the image, objects from another realm, detached buffers, empty palettes, and sizes
 // that don't fit the image.
 import { describe, it, expect } from 'vitest';
 import { resolve, dirname } from 'path';
@@ -7,17 +7,20 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { runInNewContext } from 'vm';
 import * as ac from '../dist/index.mjs';
 import { createWorker } from '../dist/worker.mjs';
+import { rgba } from './image.js';
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
 let copies = 0;
 // A copy of the main entry that hasn't loaded its module yet.
 const fresh = () => import(/* @vite-ignore */ `${pathToFileURL(resolve(dist, 'index.mjs')).href}?inputs=${copies++}`);
 
-const solid = (rgb, pixels = 100) => {
+// A solid image's bytes (changed in place by paint), and the image object over them, one row.
+const solidBytes = (rgb, pixels = 100) => {
     const data = new Uint8Array(pixels * 4);
     for (let p = 0; p < pixels; p++) {data.set([...rgb, 255], p * 4);}
     return data;
 };
+const solid = (rgb, pixels) => rgba(solidBytes(rgb, pixels));
 const red = [255, 0, 0], blue = [0, 0, 255];
 const paint = (data, rgb) => {for (let p = 0; p < data.length / 4; p++) {data.set([...rgb, 255], p * 4);}};
 
@@ -29,59 +32,60 @@ describe('bytes are read when the call is made', () => {
         ['once it has loaded', async () => {const entry = await fresh(); await entry.init(); return entry;}],
     ])('in the main entry, %s', async (_, entry) => {
         const lib = await entry();
-        const image = solid(red);
-        const palette = lib.buildPalette(image, 2);
-        const indexed = lib.quantizeToIndices({ data: image, format: 'rgba', width: 10 }, 2, { dither: true });
+        const image = solidBytes(red);
+        const palette = lib.buildPalette(rgba(image), 2);
+        const indexed = lib.quantizeToIndices(rgba(image, 10), 2, { dither: true });
         paint(image, blue);
-        expect(Array.from(await palette)).toEqual(red);
-        expect(Array.from((await indexed).palette)).toEqual(red);
+        expect(Array.from((await palette).bytes)).toEqual(red);
+        expect(Array.from((await indexed).palette.bytes)).toEqual(red);
     });
 
     it('in the main entry, with a signal (clustering in slices)', async () => {
-        const image = solid(red);
-        const palette = ac.buildPalette(image, 2, { signal: new AbortController().signal });
+        const image = solidBytes(red);
+        const palette = ac.buildPalette(rgba(image), 2, { signal: new AbortController().signal });
         paint(image, blue);
-        expect(Array.from(await palette)).toEqual(red);
+        expect(Array.from((await palette).bytes)).toEqual(red);
+    });
+
+    // quantize with a count clusters and then maps the same pixels: the mapping must not read the array again.
+    it('in the main entry, quantize and quantizeToIndices with a count, sliced', async () => {
+        await ac.init();
+        const image = solidBytes(red);
+        const signal = new AbortController().signal;
+        const mapped = ac.quantize(rgba(image, 10), 2, { signal });
+        const indexed = ac.quantizeToIndices(rgba(image, 10), 2, { onProgress() {} });
+        paint(image, blue);
+        expect(Array.from((await mapped).data.subarray(0, 4))).toEqual([...red, 255]);
+        const result = await indexed;
+        expect(Array.from(result.palette.bytes)).toEqual(red);
+        expect(Array.from(result.indices)).toEqual(new Array(100).fill(0));
     });
 
     it('in the main entry, for clusterings and palettes', async () => {
         const lib = await fresh();
-        const clustering = new Uint8Array(await ac.buildClustering(solid(red)));
-        // The methods read their receiver, so a method of another clustering runs on plain bytes through `call`.
-        const method = new lib.Clustering(clustering).getPalette;
+        const bytes = (await ac.buildClustering(solid(red))).bytes;
+        // new Clustering copies the bytes it is given; chooseFrom and quantize read a palette at the call
+        const clustering = new lib.Clustering(bytes);
         const palette = new Uint8Array(red);
-        const cut = method.call(clustering, 2);
-        const mapped = lib.quantizeWithPalette(solid(blue, 4), palette);
-        clustering.fill(0);
+        const mapped = lib.quantize(solid(blue, 4), palette);
+        const chosen = lib.chooseFrom(clustering, palette, 1);
+        bytes.fill(0);
         palette.set(blue);
-        expect(Array.from(await cut)).toEqual(red);
-        expect(Array.from((await mapped).subarray(0, 3))).toEqual(red);
+        expect(Array.from(clustering.getPalette(2).bytes)).toEqual(red);
+        expect(Array.from((await mapped).data.subarray(0, 3))).toEqual(red);
+        expect(Array.from((await chosen).palette.bytes)).toEqual(red);
     });
 
     it('in chooseFrom: the palette is read at the call', async () => {
         const clustering = await ac.buildClustering(solid(red, 400));
         const chart = new Uint8Array(30);
         chart.forEach((_, i) => {chart[i] = (i * 67) & 255;});
-        const expected = await clustering.chooseFrom(chart.slice(), 4);
-        const call = clustering.chooseFrom(chart, 4);
+        const expected = await ac.chooseFrom(clustering, chart.slice(), 4);
+        const call = ac.chooseFrom(clustering, chart, 4);
         chart.fill(0);
         const result = await call;
         expect(result.indices).toEqual(expected.indices);
-        expect(Array.from(result.palette)).toEqual(Array.from(expected.palette));
-    });
-
-    // The methods forward to the function forms at once, so they take the bytes when called too.
-    it('in the methods on Clustering', async () => {
-        const clustering = new ac.Clustering(new Uint8Array(await ac.buildClustering(solid(red))));
-        const image = solid(red);
-        const mapped = clustering.quantize({ data: image, format: 'rgba', width: 10 }, 2, { dither: true });
-        const indexed = clustering.quantizeToIndices(image, 2);
-        const cut = clustering.getPalette(2);
-        paint(image, blue);
-        clustering.fill(0);
-        expect(Array.from((await mapped).data.subarray(0, 4))).toEqual([...red, 255]);
-        expect(Array.from((await indexed).palette)).toEqual(red);
-        expect(Array.from(await cut)).toEqual(red);
+        expect(result.palette.toJSON()).toEqual(expected.palette.toJSON());
     });
 
     it.each([
@@ -90,14 +94,14 @@ describe('bytes are read when the call is made', () => {
     ])('in the worker entry, with %s', async (_, make) => {
         const worker = make();
         try {
-            const image = solid(red);
-            const first = worker.buildPalette(image, 2);
+            const image = solidBytes(red);
+            const first = worker.buildPalette(rgba(image), 2);
             if (image.length > 0) {paint(image, blue);}
-            expect(Array.from(await first)).toEqual(red);
-            const again = solid(red);
-            const second = worker.buildPalette(again, 2);
+            expect(Array.from((await first).bytes)).toEqual(red);
+            const again = solidBytes(red);
+            const second = worker.buildPalette(rgba(again), 2);
             if (again.length > 0) {paint(again, blue);}
-            expect(Array.from(await second)).toEqual(red);
+            expect(Array.from((await second).bytes)).toEqual(red);
         } finally {
             await worker.terminate();
         }
@@ -111,7 +115,7 @@ describe('arguments in the wrong place', () => {
         const clustering = await ac.buildClustering(solid(red));
         const palette = await ac.buildPalette(solid(red), 2);
         for (const call of [() => ac.buildPalette(clustering, 4), () => ac.quantize(clustering, 4), () => ac.buildClustering(clustering)]) {
-            await expect(call()).rejects.toMatchObject({ code: 'invalid-argument', argument: 'image', message: expect.stringContaining('clustering.getPalette(k)') });
+            await expect(call()).rejects.toMatchObject({ code: 'invalid-argument', argument: 'image', message: expect.stringContaining('clustering') });
         }
         await expect(ac.buildPalette(palette, 4)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'image', message: expect.stringContaining('palette') });
     });
@@ -126,13 +130,13 @@ describe('values from another realm', () => {
         const data = new Uint8ClampedArray(width * height * 4).map((_, i) => (i * 37) & 255);
         const foreign = runInNewContext(`({ data: new Uint8ClampedArray(bytes), width: ${width}, height: ${height}, colorSpace: 'srgb', [Symbol.toStringTag]: 'ImageData' })`, { bytes: data });
         const local = new ImageData(new Uint8ClampedArray(data), width, height);
-        expect(await ac.buildPalette(foreign, 3)).toEqual(await ac.buildPalette(local, 3));
+        expect((await ac.buildPalette(foreign, 3)).toJSON()).toEqual((await ac.buildPalette(local, 3)).toJSON());
         const mapped = await ac.quantize(foreign, 3, { dither: true });
         expect(mapped).toBeInstanceOf(ImageData);
         expect(mapped.data).toEqual((await ac.quantize(local, 3, { dither: true })).data);
         const worker = createWorker();
         try {
-            expect(await worker.buildPalette(foreign, 3)).toEqual(await ac.buildPalette(local, 3));
+            expect((await worker.buildPalette(foreign, 3)).toJSON()).toEqual((await ac.buildPalette(local, 3)).toJSON());
         } finally {
             await worker.terminate();
         }
@@ -146,9 +150,8 @@ describe('detached buffers', () => {
 
     it('reports pixels whose buffer was transferred away, with a code', async () => {
         for (const make of [
-            () => detach(solid(red)),
-            () => ({ data: detach(solid(red)), format: 'rgba' }),
-            () => {const image = new ImageData(new Uint8ClampedArray(solid(red)), 10, 10); detach(image.data); return image;},
+            () => rgba(detach(solidBytes(red))),
+            () => {const image = new ImageData(new Uint8ClampedArray(solidBytes(red)), 10, 10); detach(image.data); return image;},
         ]) {
             await expect(ac.buildPalette(make(), 2)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'image', message: expect.stringContaining('detached') });
         }
@@ -159,31 +162,28 @@ describe('detached buffers', () => {
 describe('empty palettes', () => {
 
     it('rejects mapping visible pixels to an empty palette', async () => {
-        await expect(ac.quantizeWithPalette(solid(red, 4), new Uint8Array(0))).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette' });
-        await expect(ac.quantizeWithPalette({ data: new Uint8Array(6), format: 'rgb' }, [])).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette' });
+        await expect(ac.quantize(solid(red, 4), new Uint8Array(0))).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette' });
+        await expect(ac.quantize({ data: new Uint8Array(6), format: 'rgb', width: 2, height: 1 }, [])).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette' });
     });
 
     it('still maps an image with no visible pixels, whose palette is empty', async () => {
-        const clear = new Uint8Array(16);
+        const clear = rgba(new Uint8Array(16));
         const palette = await ac.buildPalette(clear, 4);
-        expect(palette.length).toBe(0);
-        expect(Array.from(await ac.quantizeWithPalette(clear, palette))).toEqual(Array.from(clear));
+        expect(palette.size).toBe(0);
+        expect(Array.from((await ac.quantize(clear, palette)).data)).toEqual(Array.from(clear.data));
     });
 
 });
 
 describe('width and height', () => {
 
-    it('checks a width or height given alone, and options.width without dithering', async () => {
+    it('checks a width or height that does not fit, and has no width option', async () => {
         const data = new Uint8Array(4 * 6);
-        for (const bad of [{ width: 4 }, { width: 500 }, { height: 4 }, { width: 0 }]) {
+        for (const bad of [{ width: 4, height: 1 }, { width: 500, height: 1 }, { width: 3, height: 4 }, { width: 0, height: 0 }, { width: 3 }]) {
             await expect(ac.buildPalette({ data, format: 'rgba', ...bad }, 2), JSON.stringify(bad)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'image' });
         }
-        for (const width of [4, 0, -5, 1.5]) {
-            await expect(ac.quantize(data, 2, { width }), String(width)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'options.width' });
-        }
-        expect((await ac.quantize({ data, format: 'rgba', width: 3 }, 2)).width).toBe(3);
-        await expect(ac.quantize(data, 2, { width: 2 })).resolves.toBeInstanceOf(Uint8Array);
+        await expect(ac.quantize({ data, format: 'rgba', width: 3, height: 2 }, 2, { width: 3 })).rejects.toMatchObject({ code: 'invalid-argument', argument: 'options.width' });
+        expect((await ac.quantize({ data, format: 'rgba', width: 3, height: 2 }, 2)).width).toBe(3);
     });
 
 });
@@ -204,27 +204,16 @@ describe('small things from the beta.1 testing', () => {
         }
     });
 
-    it('rejects options passed to the functions that read a clustering, in both entries and on handles', async () => {
+    it('rejects options passed to the cuts, which take none', async () => {
         const clustering = await ac.buildClustering(solid(red));
         for (const call of [
             () => clustering.getPalette(4, { colorSpace: 'oklab' }),
             () => clustering.getSwatches(4, {}),
             () => clustering.getClusteringInfo({ precision: 6 }),
         ]) {
-            await expect(call()).rejects.toMatchObject({ code: 'invalid-argument', argument: 'options' });
+            expect(call).toThrow(expect.objectContaining({ code: 'invalid-argument', argument: 'options' }));
         }
-        expect(await clustering.getPalette(4, undefined)).toEqual(await clustering.getPalette(4));
-        const worker = createWorker();
-        try {
-            const loaded = await worker.load(clustering);
-            await expect(loaded.getPalette(4, { dither: true })).rejects.toMatchObject({ code: 'invalid-argument', argument: 'options' });
-            const handle = await worker.cluster(solid(red));
-            await expect(handle.getPalette(4, { colorSpace: 'oklab' })).rejects.toMatchObject({ code: 'invalid-argument', argument: 'options' });
-            await expect(handle.getSwatches(4, {})).rejects.toMatchObject({ code: 'invalid-argument' });
-            expect(Array.from(await handle.getPalette(4))).toEqual(red);
-        } finally {
-            await worker.terminate();
-        }
+        expect(clustering.getPalette(4, undefined).toJSON()).toEqual(clustering.getPalette(4).toJSON());
     });
 
     it('says when k is a string, and how to convert it', async () => {
@@ -259,7 +248,7 @@ describe('ImageData from another implementation', () => {
             get [Symbol.toStringTag]() {return 'ImageData';}
         }
         const input = new ImageData(new Uint8ClampedArray(4 * 16).map((_, i) => (i * 53) & 255), 4, 4);
-        for (const mapped of [await ac.quantize(input, 3), await ac.quantizeWithPalette(input, [0, 0, 0, 255, 255, 255])]) {
+        for (const mapped of [await ac.quantize(input, 3), await ac.quantize(input, [0, 0, 0, 255, 255, 255])]) {
             expect(mapped).toBeInstanceOf(ImageData);
             expect(mapped.width).toBe(4);
             expect(mapped.data).toBeInstanceOf(Uint8ClampedArray);
@@ -280,7 +269,7 @@ describe('ImageData from another implementation', () => {
         }
         const input = new ImageData(new Uint8ClampedArray(4 * 16).map((_, i) => (i * 53) & 255), 4, 4);
         expect(Object.prototype.toString.call(input)).toBe('[object Object]');
-        expect(await ac.buildPalette(input, 3)).toEqual(await ac.buildPalette({ data: input.data, format: 'rgba' }, 3));
+        expect((await ac.buildPalette(input, 3)).toJSON()).toEqual((await ac.buildPalette({ data: input.data, format: 'rgba', width: 4, height: 4 }, 3)).toJSON());
         expect(await ac.quantize(input, 3)).toBeInstanceOf(ImageData);
         const worker = createWorker();
         try {
@@ -320,7 +309,7 @@ describe('messages', () => {
 
     it('says to flatten a palette given as [r, g, b] colours, whatever their number', async () => {
         for (const colours of [[[255, 0, 0]], [[255, 0, 0], [0, 0, 255]], [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]]) {
-            await expect(ac.quantizeWithPalette(new Uint8Array(4), colours)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette', message: expect.stringContaining('.flat()') });
+            await expect(ac.quantize(rgba(new Uint8Array(4)), colours)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'palette', message: expect.stringContaining('.flat()') });
         }
     });
 
@@ -347,12 +336,12 @@ describe('messages', () => {
     it('rejects input too large for the module up front, with a code and its size', async () => {
         // 2 GB and more can't be allocated (the allocator's size is 32 bits); from 4 GB it used to wrap around and throw a
         // bare RangeError. A length is enough to show it: the check comes before any copying.
-        const huge = { data: new Uint8Array(2 ** 31), format: 'rgba' };
+        const huge = { data: new Uint8Array(2 ** 31), format: 'rgba', width: 2 ** 29, height: 1 };
         const error = await ac.buildPalette(huge, 2).catch((caught) => caught);
         expect(error.code).toBe('out-of-memory');
         expect(error.message).toContain('2.00 GB');
         expect(error.message).toContain('1.9 GB');
-        expect(await ac.buildPalette(solid(red), 1)).toEqual(new Uint8Array(red));
+        expect((await ac.buildPalette(solid(red), 1)).bytes).toEqual(new Uint8Array(red));
     });
 
     it('rejects input too large for the module in the worker entry too, before sending it', async () => {
@@ -360,10 +349,10 @@ describe('messages', () => {
         // code (invalid-argument) from the main entry's. Now both check the size first, with the same error.
         const worker = createWorker();
         try {
-            const error = await worker.buildPalette({ data: new Uint8Array(2 ** 31), format: 'rgba' }, 2).catch((caught) => caught);
+            const error = await worker.buildPalette({ data: new Uint8Array(2 ** 31), format: 'rgba', width: 2 ** 29, height: 1 }, 2).catch((caught) => caught);
             expect(error.code).toBe('out-of-memory');
             expect(error.message).toContain('1.9 GB');
-            expect(await worker.buildPalette(solid(red), 1)).toEqual(new Uint8Array(red));
+            expect((await worker.buildPalette(solid(red), 1)).bytes).toEqual(new Uint8Array(red));
         } finally {
             await worker.terminate();
         }
@@ -389,7 +378,7 @@ describe('messages', () => {
             expect(error.message).not.toContain('working directory');
             const entry = await fresh();
             await entry.init({ wasm: `${base}/clustering.wasm` });
-            expect(await entry.buildPalette(solid(red), 1)).toEqual(new Uint8Array(red));
+            expect((await entry.buildPalette(solid(red), 1)).bytes).toEqual(new Uint8Array(red));
         } finally {
             server.close();
         }

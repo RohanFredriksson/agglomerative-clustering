@@ -1,0 +1,9 @@
+colours 1016525 bytes 21347035
+new Clustering (4.x: checksum + header), ms 58.9
+slice copy (what a copying .bytes costs), ms 10.2
+JS cut at k=maxColors (a full replay), ms 1332.9
+JS cut at k=16, ms 0.0
+WASM getPalette at k=maxColors, ms 478.0
+WASM getPalette at k=65536, ms 15.1
+JS cut at k=65536, ms 35.6
+JS cut at k=256, ms 0.0

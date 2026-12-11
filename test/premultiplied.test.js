@@ -2,7 +2,8 @@
 // them, and mapped output is premultiplied again. The reference here is the same conversion written in JavaScript with the
 // documented formulas (bench/spikes/premultiplied-straight/recipes.mjs).
 import { describe, it, expect, beforeAll } from 'vitest';
-import { init, buildClustering, buildPalette, buildSwatches, quantize, quantizeWithPalette, quantizeToIndices, quantizeToIndicesWithPalette } from '../dist/index.mjs';
+import { init, buildClustering, buildPalette, quantize, quantizeToIndices } from '../dist/index.mjs';
+import { plain as json } from './image.js';
 import { timeLimit } from './timeout.js';
 
 const unpremultiplyJs = (src) => {
@@ -56,36 +57,35 @@ describe('premultiplied: true', () => {
 
     it('clusters a premultiplied image as its straight original', async () => {
         for (const o of [{}, { colorSpace: 'oklab' }, { alpha: 'ignore' }]) {
-            expect(await buildClustering(preImg, o)).toEqual(await buildClustering(straightImg, o));
-            expect(await buildPalette(preImg, 16, o)).toEqual(await buildPalette(straightImg, 16, o));
-            expect(await buildSwatches(preImg, 16, o)).toEqual(await buildSwatches(straightImg, 16, o));
+            expect((await buildClustering(preImg, o)).toJSON()).toEqual((await buildClustering(straightImg, o)).toJSON());
+            expect((await buildPalette(preImg, 16, o)).toJSON()).toEqual((await buildPalette(straightImg, 16, o)).toJSON());
         }
-        const bgraPre = { data: swapRb(pre), format: 'bgra', premultiplied: true };
-        const bgraStraight = { data: swapRb(straight), format: 'bgra' };
-        expect(await buildClustering(bgraPre)).toEqual(await buildClustering(bgraStraight));
-        expect(await buildPalette(bgraPre, 8, { colorSpace: 'oklab' })).toEqual(await buildPalette(bgraStraight, 8, { colorSpace: 'oklab' }));
+        const bgraPre = { data: swapRb(pre), format: 'bgra', width, height, premultiplied: true };
+        const bgraStraight = { data: swapRb(straight), format: 'bgra', width, height };
+        expect((await buildClustering(bgraPre)).toJSON()).toEqual((await buildClustering(bgraStraight)).toJSON());
+        expect((await buildPalette(bgraPre, 8, { colorSpace: 'oklab' })).toJSON()).toEqual((await buildPalette(bgraStraight, 8, { colorSpace: 'oklab' })).toJSON());
     }, timeLimit(30_000));
 
     it('quantize gives premultiplied output', async () => {
         const clustering = await buildClustering(straightImg);
         const palette = await buildPalette(straightImg, 16);
-        for (const o of [{}, { dither: true, width }, { dither: 'ordered', width }]) {
+        for (const o of [{}, { dither: true }, { dither: 'ordered' }]) {
             const expected = premultiplyJs((await quantize(straightImg, 16, o)).data);
             const result = await quantize(preImg, 16, o);
             expect(result.data).toEqual(expected);
             expect(result.format).toBe('rgba');
-            expect((await quantizeWithPalette(preImg, palette, o)).data).toEqual(premultiplyJs((await quantizeWithPalette(straightImg, palette, o)).data));
-            expect((await clustering.quantize(preImg, 16, o)).data).toEqual(premultiplyJs((await clustering.quantize(straightImg, 16, o)).data));
+            expect((await quantize(preImg, palette, o)).data).toEqual(premultiplyJs((await quantize(straightImg, palette, o)).data));
+            expect((await quantize(preImg, clustering.getPalette(16), o)).data).toEqual(premultiplyJs((await quantize(straightImg, clustering.getPalette(16), o)).data));
         }
-        const bgra = await quantize({ data: swapRb(pre), format: 'bgra', premultiplied: true }, 16);
+        const bgra = await quantize({ data: swapRb(pre), format: 'bgra', width, height, premultiplied: true }, 16);
         expect(bgra.data).toEqual(swapRb(premultiplyJs((await quantize(straightImg, 16)).data)));
     }, timeLimit(30_000));
 
     it('indexed output is straight', async () => {
         const palette = await buildPalette(straightImg, 16);
         for (const o of [{}, { transparent: true }]) {
-            expect(await quantizeToIndices(preImg, 16, o)).toEqual(await quantizeToIndices(straightImg, 16, o));
-            expect(await quantizeToIndicesWithPalette(preImg, palette, o)).toEqual(await quantizeToIndicesWithPalette(straightImg, palette, o));
+            expect(json(await quantizeToIndices(preImg, 16, o))).toEqual(json(await quantizeToIndices(straightImg, 16, o)));
+            expect(json(await quantizeToIndices(preImg, palette, o))).toEqual(json(await quantizeToIndices(straightImg, palette, o)));
         }
     }, timeLimit(30_000));
 
@@ -93,16 +93,16 @@ describe('premultiplied: true', () => {
         const read = new Uint8Array([0, 0, 0, 0, 255, 255, 255, 40]);
         const given = new Uint8Array([10, 0, 0, 0, 200, 100, 50, 40]);
         // alpha: 'ignore' counts the alpha-0 pixel too, so both read colours show in the palette.
-        const palette = await buildPalette({ data: given, format: 'rgba', premultiplied: true }, 2, { alpha: 'ignore' });
-        expect(palette).toEqual(await buildPalette({ data: read, format: 'rgba' }, 2, { alpha: 'ignore' }));
-        expect([...palette].sort((x, y) => x - y)).toEqual([0, 0, 0, 255, 255, 255]);
+        const palette = await buildPalette({ data: given, format: 'rgba', width: 2, height: 1, premultiplied: true }, 2, { alpha: 'ignore' });
+        expect(palette.toJSON()).toEqual((await buildPalette({ data: read, format: 'rgba', width: 2, height: 1 }, 2, { alpha: 'ignore' })).toJSON());
+        expect([...palette.bytes].sort((x, y) => x - y)).toEqual([0, 0, 0, 255, 255, 255]);
     });
 
     it('an opaque image gives the same output with or without the flag', async () => {
         const plain = { data: gradient, format: 'rgba', width, height };
         const flagged = { ...plain, premultiplied: true };
-        expect(await buildClustering(flagged)).toEqual(await buildClustering(plain));
-        expect((await quantize(flagged, 8, { dither: true, width })).data).toEqual((await quantize(plain, 8, { dither: true, width })).data);
+        expect((await buildClustering(flagged)).toJSON()).toEqual((await buildClustering(plain)).toJSON());
+        expect((await quantize(flagged, 8, { dither: true })).data).toEqual((await quantize(plain, 8, { dither: true })).data);
     });
 
     it("the caller's array is unchanged", async () => {
@@ -124,12 +124,12 @@ describe('premultiplied: true', () => {
 
     it('the same with and without signal and onProgress', async () => {
         const controls = { signal: new AbortController().signal, onProgress: () => {} };
-        expect(await buildClustering(preImg, controls)).toEqual(await buildClustering(preImg));
-        for (const o of [{}, { dither: true, width }]) {
+        expect((await buildClustering(preImg, controls)).toJSON()).toEqual((await buildClustering(preImg)).toJSON());
+        for (const o of [{}, { dither: true }]) {
             expect(await quantize(preImg, 16, { ...o, ...controls })).toEqual(await quantize(preImg, 16, o));
         }
         const palette = await buildPalette(straightImg, 16);
-        expect(await quantizeWithPalette(preImg, palette, controls)).toEqual(await quantizeWithPalette(preImg, palette));
+        expect(await quantize(preImg, palette, controls)).toEqual(await quantize(preImg, palette));
     }, timeLimit(30_000));
 
     it('an abort during the conversion pass rejects, and the next call works', async () => {
@@ -141,13 +141,13 @@ describe('premultiplied: true', () => {
         }
         const reason = new Error('stop');
         const controller = new AbortController();
-        const promise = buildClustering({ data: big, format: 'rgba', premultiplied: true }, { signal: controller.signal, onProgress: () => controller.abort(reason) });
+        const promise = buildClustering({ data: big, format: 'rgba', width: w, height: h, premultiplied: true }, { signal: controller.signal, onProgress: () => controller.abort(reason) });
         await expect(promise).rejects.toBe(reason);
         const second = new AbortController();
-        const quantizing = quantize({ data: big, format: 'rgba', premultiplied: true }, 4, { signal: second.signal, precision: 4 });
+        const quantizing = quantize({ data: big, format: 'rgba', width: w, height: h, premultiplied: true }, 4, { signal: second.signal, precision: 4 });
         second.abort(reason);
         await expect(quantizing).rejects.toBe(reason);
-        expect((await buildPalette(preImg, 4)).length).toBe(12);
+        expect((await buildPalette(preImg, 4)).size).toBe(4);
     }, timeLimit(60_000));
 
     it('an abort that lands inside the conversion pass rejects with the reason, and a following call works', async () => {
@@ -156,29 +156,29 @@ describe('premultiplied: true', () => {
         const reason = new Error('stop');
         const controller = new AbortController();
         const palette = await buildPalette(preImg, 4);
-        const promise = quantizeToIndicesWithPalette({ data: big, format: 'rgba', premultiplied: true }, palette, { signal: controller.signal });
+        const promise = quantizeToIndices({ data: big, format: 'rgba', width: w, height: h, premultiplied: true }, palette, { signal: controller.signal });
         // Queued after the call has started: it lands at the first yield, which the conversion pass makes if it runs past one slice, else the mapping's.
         setImmediate(() => controller.abort(reason));
         await expect(promise).rejects.toBe(reason);
-        expect((await buildPalette(preImg, 4)).length).toBe(12);
+        expect((await buildPalette(preImg, 4)).size).toBe(4);
     }, timeLimit(60_000));
 
     it('errors', async () => {
         for (const format of ['rgb', 'rgbx', 'bgrx']) {
             const data = new Uint8Array(format === 'rgb' ? 12 : 16);
-            await expect(buildClustering({ data, format, premultiplied: true })).rejects.toMatchObject({
+            await expect(buildClustering({ data, format, width: 4, height: 1, premultiplied: true })).rejects.toMatchObject({
                 code: 'invalid-argument', argument: 'image',
                 message: `Invalid image: premultiplied is for 'rgba' and 'bgra'; '${format}' has no alpha, so remove it.`,
             });
         }
         for (const [value, text] of [[1, '1'], ['yes', "'yes'"]]) {
-            await expect(buildClustering({ data: new Uint8Array(16), format: 'rgba', premultiplied: value })).rejects.toMatchObject({
+            await expect(buildClustering({ data: new Uint8Array(16), format: 'rgba', width: 4, height: 1, premultiplied: value })).rejects.toMatchObject({
                 code: 'invalid-argument', argument: 'image',
                 message: `Invalid image: premultiplied must be true or false, got ${text}.`,
             });
         }
-        await expect(buildClustering({ data: new Uint8Array(12), format: 'rgb', premultiplied: false })).resolves.toBeDefined();
-        await expect(buildClustering({ data: new Uint8Array(16), format: 'nope', premultiplied: 1 })).rejects.toMatchObject({ message: expect.stringMatching(/^Invalid format/) });
+        await expect(buildClustering({ data: new Uint8Array(12), format: 'rgb', width: 4, height: 1, premultiplied: false })).resolves.toBeDefined();
+        await expect(buildClustering({ data: new Uint8Array(16), format: 'nope', width: 4, height: 1, premultiplied: 1 })).rejects.toMatchObject({ message: expect.stringMatching(/^Invalid format/) });
     });
 
 });

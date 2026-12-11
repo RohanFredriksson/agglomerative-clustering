@@ -3,7 +3,7 @@
 //   - the declarations (dist/*.d.ts) are snapshotted without comments, so any signature change shows up as a diff in
 //     review. After a deliberate change, update the snapshots with:  npx vitest run test/api.test.js -u
 //   - the option properties the types declare, the option keys the runtime enforces and the options table in docs/api.md agree
-//   - the worker entry mirrors the main entry, its call routing works for every function, and handles match their types
+//   - the worker entry mirrors the main entry, and its call routing works for every function
 //   - docs/api.md documents every function and error code, every exported declaration has a doc comment, and the README and
 //     docs link only to files and headings that exist
 import { describe, it, expect, afterAll } from 'vitest';
@@ -49,13 +49,12 @@ const functionExports = (fileName) => valueExports(fileName).filter((name) => si
 const imageFunctions = functionExports('index.d.ts').filter((name) => parameterNames('index.d.ts', name)[0] === 'image').sort();
 
 // The option keys the runtime enforces, read from the error it gives for an unknown key.
-const image = new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255);
+const image = { data: new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), format: 'rgba', width: 8, height: 8 };
 const clustering = await main.buildClustering(image);
 const palette = await main.buildPalette(image, 3);
-const callArguments = {
-    buildClustering: [image], buildPalette: [image, 3], buildSwatches: [image, 3],
-    quantize: [image, 3], quantizeWithPalette: [image, palette], quantizeToIndices: [image, 3], quantizeToIndicesWithPalette: [image, palette],
-};
+const callArguments = { buildClustering: [image], buildPalette: [image, 3], quantize: [image, 3], quantizeToIndices: [image, 3] };
+// Every function that takes options, with arguments that reach its option check: the image functions, and chooseFrom.
+const optionArguments = { ...callArguments, chooseFrom: [clustering, palette, 2] };
 // Calls of the old names in prose and examples. The methods on a clustering or a handle keep the names, so these tell the
 // functions apart by shape: a bare name (an import, a mock factory, a call), a dotted getPalette or getSwatches call with
 // two or more arguments (a worker's), or a dotted getClustering with an argument. A worker has no get… method but the
@@ -68,7 +67,7 @@ const staleCall = (line) => staleCalls.some((pattern) => pattern.test(line));
 const intentional = ['color-thief `getPalette(image, n)`', "`ac.buildPalette ?? ac.getPalette`"];
 
 const enforcedKeys = async (name) => {
-    const error = await main[name](...callArguments[name], { __unknown__: true }).catch((e) => e);
+    const error = await main[name](...optionArguments[name], { __unknown__: true }).catch((e) => e);
     return (error.message.match(/expected one of (.*)\./) || [])[1].split(', ').sort();
 };
 
@@ -86,31 +85,17 @@ describe('the declarations', () => {
         expect(valueExports('worker.d.ts')).toEqual(Object.keys(worker).sort());
     });
 
-    // 4.0 removed everything 3.x deprecated (the get… names of the functions that cluster, the …FromClustering functions).
-    // 4.4 deprecated the …WithPalette functions and 4.5 the rest of what 5.0 removes (spec 2026-12-10-4-5-deprecations.md):
-    // whole names here, and call shapes as deprecated overloads (test/deprecations.test.js checks what editors report).
-    it('mark deprecated exactly the names 5.0 removes', () => {
+    // 5.0 removed everything 4.x deprecated (spec 2026-12-10-5-0.md); a name deprecated later is kept working for the rest
+    // of the major version, and this list grows with it.
+    it('mark deprecated exactly the names the next major removes (none yet)', () => {
         const tagged = (node) => ts.getJSDocTags(node).some((tag) => tag.tagName.text === 'deprecated');
-        // A name is deprecated when every declaration of it is (an overloaded function with one deprecated overload isn't).
-        const isDeprecated = (symbol) => {const declarations = resolved(symbol).declarations ?? []; return declarations.length > 0 && declarations.every(tagged);};
-        const removedFunctions = ['buildSwatches', 'quantizeToIndicesWithPalette', 'quantizeWithPalette'];
-        const removedTypes = ['CancelOptions', 'MappingIndexOptions'];
-        const expected = {'index.d.ts': [...removedFunctions, ...removedTypes].sort(), 'worker.d.ts': [...removedFunctions, ...removedTypes, 'ClusteringHandle', 'LoadedClusteringHandle'].sort()};
         for (const fileName of ['index.d.ts', 'worker.d.ts']) {
-            const marked = moduleExports(fileName).filter(isDeprecated).map((symbol) => symbol.name).sort();
-            expect(marked, fileName).toEqual(expected[fileName]);
-        }
-        const membersMarked = (interfaceName) => checker.getPropertiesOfType(declaredType(interfaceName === 'Clustering' ? 'index.d.ts' : 'worker.d.ts', interfaceName)).filter(isDeprecated).map((p) => p.name).sort();
-        expect(membersMarked('AgglomerativeWorker')).toEqual([...removedFunctions, 'cluster', 'load'].sort());
-        expect(membersMarked('Clustering')).toEqual(['chooseFrom', 'quantize', 'quantizeToIndices']);
-        expect(membersMarked('IndexedImage')).toEqual(['colors', 'palette']);
-        // Every image function that stays takes a sized image cleanly and keeps today's signature as its last, deprecated overload.
-        const deprecatedSignature = (signature) => signature.getJsDocTags().some((tag) => tag.name === 'deprecated');
-        for (const name of ['buildClustering', 'buildPalette', 'quantize', 'quantizeToIndices']) {
-            const signatures = signaturesOf('index.d.ts', name);
-            expect(signatures.map(deprecatedSignature), name).toEqual(signatures.map((_, i) => i >= (name.startsWith('quantize') ? 3 : 1)));
-            const workerSignatures = checker.getSignaturesOfType(checker.getTypeOfSymbol(checker.getPropertyOfType(declaredType('worker.d.ts', 'AgglomerativeWorker'), name)), ts.SignatureKind.Call);
-            expect(workerSignatures.map(deprecatedSignature), `worker ${name}`).toEqual(signatures.map(deprecatedSignature));
+            const marked = [];
+            sourceOf(fileName).forEachChild(function visit(node) {
+                if (tagged(node)) {marked.push(node.name?.getText() ?? ts.SyntaxKind[node.kind]);}
+                node.forEachChild(visit);
+            });
+            expect(marked, fileName).toEqual([]);
         }
     });
 
@@ -154,67 +139,32 @@ describe('the worker entry', () => {
     afterAll(() => instance.terminate());
 
     it('mirrors the main entry', () => {
-        // Constants (the versions) are exported by both entries with the same values; only functions become worker methods.
-        // (`Palette` and `Clustering` are constructors, and `isCodedError` a synchronous helper: exported by both entries,
+        // Constants (the versions, the lists) are exported by both entries with the same values; only functions become worker
+        // methods. (`Palette` and `Clustering` are classes, and `isCodedError` a synchronous helper: exported by both entries,
         // the same function, but not methods.)
         const helpers = ['isCodedError'];
         const mainFunctions = Object.keys(main).filter((name) => typeof main[name] === 'function' && !/^[A-Z]/.test(name) && !helpers.includes(name));
-        for (const name of Object.keys(main).filter((name) => typeof main[name] !== 'function' || helpers.includes(name))) {expect(worker[name], name).toBe(main[name]);}
+        for (const name of Object.keys(main).filter((name) => typeof main[name] !== 'function' || helpers.includes(name) || /^[A-Z]/.test(name))) {expect(worker[name], name).toBe(main[name]);}
         expect(Object.keys(worker).sort()).toEqual([...Object.keys(main), 'createWorker', 'terminate'].sort());
-        expect(Object.keys(instance).sort()).toEqual([...mainFunctions, 'cluster', 'load', 'terminate'].sort());
+        expect(Object.keys(instance).sort()).toEqual([...mainFunctions, 'terminate'].sort());
         expect(propertyNames(declaredType('worker.d.ts', 'AgglomerativeWorker'))).toEqual(Object.keys(instance).sort());
     });
 
-    it('gives handles exactly the methods their type declares', async () => {
-        const handle = await instance.cluster(image);
-        expect(Object.keys(handle).sort()).toEqual(propertyNames(declaredType('worker.d.ts', 'ClusteringHandle')).filter((name) => name !== 'then'));
-        await handle.release();
-    });
-
-    it('gives loaded handles exactly the methods their type declares', async () => {
-        const loaded = await instance.load(await main.buildClustering(image));
-        expect(Object.keys(loaded).sort()).toEqual(propertyNames(declaredType('worker.d.ts', 'LoadedClusteringHandle')).filter((name) => name !== 'then'));
-        await loaded.release();
-    });
-
-    it('routes signal and onProgress for every function that takes an image', async () => {
+    it('routes signal and onProgress for every function that takes an image, and signal for chooseFrom', async () => {
+        const aborted = new AbortController();
+        aborted.abort();
         for (const name of imageFunctions) {
-            const aborted = new AbortController();
-            aborted.abort();
             await expect(instance[name](...callArguments[name], { signal: aborted.signal }), `${name} with a signal`).rejects.toMatchObject({ name: 'AbortError' });
             const progress = [];
             await instance[name](...callArguments[name], { onProgress: (value) => progress.push(value) });
             expect(progress[progress.length - 1], `${name} reports progress`).toBe(1);
         }
-    });
-
-    it('routes signal and onProgress for every handle method that maps pixels', async () => {
-        const handle = await instance.cluster(image);
-        const aborted = new AbortController();
-        aborted.abort();
-        const calls = { quantize: [3], quantizeToIndices: [3], quantizeWithPalette: [palette], quantizeToIndicesWithPalette: [palette] };
-        for (const [name, args] of Object.entries(calls)) {
-            await expect(handle[name](...args, { signal: aborted.signal }), `handle.${name} with a signal`).rejects.toMatchObject({ name: 'AbortError' });
-            const progress = [];
-            await handle[name](...args, { onProgress: (value) => progress.push(value) });
-            expect(progress[progress.length - 1], `handle.${name} reports progress`).toBe(1);
-            await handle[name](...args, { signal: new AbortController().signal });
-        }
         // chooseFrom takes a signal but no progress callback.
-        await expect(handle.chooseFrom(palette, 2, { signal: aborted.signal }), 'handle.chooseFrom with a signal').rejects.toMatchObject({ name: 'AbortError' });
-        await handle.chooseFrom(palette, 2, { signal: new AbortController().signal });
-        // Every handle method that takes options is covered above.
-        const mapping = Object.keys(handle).filter((name) => parameterNamesOfMember('ClusteringHandle', name).includes('options')).sort();
-        expect(mapping).toEqual([...Object.keys(calls), 'chooseFrom'].sort());
-        await handle.release();
+        await expect(instance.chooseFrom(clustering, palette, 2, { signal: aborted.signal }), 'chooseFrom with a signal').rejects.toMatchObject({ name: 'AbortError' });
+        await instance.chooseFrom(clustering, palette, 2, { signal: new AbortController().signal });
     });
 
 });
-
-const parameterNamesOfMember = (interfaceName, member) => {
-    const property = checker.getPropertiesOfType(declaredType('worker.d.ts', interfaceName)).find((p) => p.name === member);
-    return checker.getSignaturesOfType(checker.getTypeOfSymbol(property), ts.SignatureKind.Call)[0].getParameters().map((p) => p.name);
-};
 
 describe('the API reference (docs/api.md)', () => {
 
@@ -228,7 +178,7 @@ describe('the API reference (docs/api.md)', () => {
 
     it('lists, for each function, exactly the options it accepts', async () => {
         const checked = [];
-        for (const name of Object.keys(callArguments)) {
+        for (const name of Object.keys(optionArguments)) {
             const section = api.match(new RegExp('^###[^\\n]*`' + name + '\\([^\\n]*\\n([\\s\\S]*?)(?=^###? |(?![\\s\\S]))', 'm'));   // a section ends at the next heading or the end of the file 
             expect(section, `docs/api.md has a section for ${name}`).not.toBeNull();
             const line = (section[1].match(/Options: ([^\n]*)/) || [])[1];
@@ -237,7 +187,7 @@ describe('the API reference (docs/api.md)', () => {
             expect(listed, `Options listed for ${name}`).toEqual(await enforcedKeys(name));
             checked.push(name);
         }
-        expect(checked).toEqual(expect.arrayContaining(['buildClustering', 'buildPalette', 'quantize', 'quantizeWithPalette']));
+        expect(checked).toEqual(expect.arrayContaining(['buildClustering', 'buildPalette', 'quantize', 'chooseFrom']));
     });
 
     it('stale-call patterns flag the old functions and spare the names that stay', () => {
@@ -280,42 +230,34 @@ describe('the API reference (docs/api.md)', () => {
 
 });
 
-describe('methods on Clustering', () => {
+describe('Palette and Clustering', () => {
 
-    // The methods a clustering has at run time: its own non-index properties that are functions.
-    const runtime = Object.getOwnPropertyNames(clustering).filter((name) => !/^\d+$/.test(name) && typeof clustering[name] === 'function').sort();
-    // The methods the class declares in index.d.ts.
-    const clusteringClass = sourceOf('index.d.ts').statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === 'Clustering');
-    const declared = clusteringClass.members.filter(ts.isMethodDeclaration).map((member) => member.name.getText()).sort();
+    // The methods each class has at run time, and the ones index.d.ts declares on it.
+    const runtime = (value) => Object.getOwnPropertyNames(Object.getPrototypeOf(value)).filter((name) => name !== 'constructor' && typeof value[name] === 'function').sort();
+    const declared = (className) => sourceOf('index.d.ts').statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === className)
+        .members.filter(ts.isMethodDeclaration).map((member) => member.name.getText()).sort();
+    const fields = (className) => sourceOf('index.d.ts').statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === className)
+        .members.filter(ts.isPropertyDeclaration).map((member) => member.name.getText()).sort();
+
     it('are declared exactly as they exist at run time', () => {
-        expect(runtime.length).toBeGreaterThan(0);
-        expect(declared).toEqual(runtime);
+        expect(declared('Clustering')).toEqual(runtime(clustering));
+        expect(declared('Palette')).toEqual(runtime(palette));
+        expect(fields('Clustering')).toEqual(Object.keys(clustering).sort());
+        expect(fields('Palette')).toEqual(Object.keys(palette).sort());
     });
 
-    // The methods that take options, with arguments that reach their option check.
-    const methodArguments = { quantize: [image, 3], quantizeToIndices: [image, 3], chooseFrom: [new Uint8Array(30), 4] };
-
-    it('each have a handle method on a loaded handle', () => {
-        const loaded = propertyNames(declaredType('worker.d.ts', 'LoadedClusteringHandle'));
-        for (const name of runtime) {
-            expect(loaded, `a loaded handle has ${name}`).toContain(name);
+    it('have each method and field documented in docs/api.md, and the cuts take no options', () => {
+        for (const name of runtime(clustering)) {
+            expect(api.includes('`clustering.' + name + '('), `docs/api.md has an entry for clustering.${name}`).toBe(true);
+            if (name.startsWith('get')) {
+                const args = name === 'getClusteringInfo' ? [] : [3];
+                expect(() => clustering[name](...args, { signal: undefined }), `clustering.${name} with options`).toThrow(expect.objectContaining({ argument: 'options' }));
+            }
         }
-    });
-
-    it('are each documented in docs/api.md, with the options they accept', async () => {
-        const checked = [];
-        for (const name of runtime) {
-            const section = api.match(new RegExp('^###[^\\n]*`clustering\\.' + name + '\\([^\\n]*\\n([\\s\\S]*?)(?=^###? )', 'm'));
-            expect(section, `docs/api.md has a section for clustering.${name}`).not.toBeNull();
-            if (!methodArguments[name]) {continue;}   // the cuts take no options
-            const error = await clustering[name](...methodArguments[name], { __unknown__: true }).catch((e) => e);
-            const enforced = error.message.match(/expected one of (.*)\./)[1].split(', ').sort();
-            const line = (section[1].match(/Options: ([^\n]*)/) || [])[1];
-            expect(line, `clustering.${name} has an Options line`).toBeDefined();
-            expect([...line.matchAll(/`(\w+)`/g)].map((m) => m[1]).sort(), `Options listed for clustering.${name}`).toEqual(enforced);
-            checked.push(name);
-        }
-        expect(checked.sort()).toEqual(['chooseFrom', 'quantize', 'quantizeToIndices']);
+        // The fields are described in the section on the two classes (its table names them).
+        const section = api.slice(api.indexOf('## Palette and Clustering'), api.indexOf('## Cancelling and progress'));
+        for (const name of new Set([...Object.keys(clustering), ...Object.keys(palette)])) {expect(section.includes('`' + name + '`') || section.includes('.' + name + '`'), `docs/api.md describes the field ${name}`).toBe(true);}
+        for (const name of runtime(palette)) {expect(api.includes('`palette.' + name + '('), `docs/api.md has an entry for palette.${name}`).toBe(true);}
     });
 
 });

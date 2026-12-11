@@ -16,7 +16,6 @@ const moving = createWorker({ transfer: true });
 afterAll(async () => { await plain.terminate(); await moving.terminate(); await shared.terminate(); });
 
 const main = await ac.buildClustering(image);
-const stored = new Uint8Array(main);
 const palette = await ac.buildPalette(image, 3);
 
 const caught = async (call) => {
@@ -35,7 +34,7 @@ const asOptions = [
     ['colorSpace a function', { colorSpace: fn }], ['colorSpace a Symbol', { colorSpace: Symbol('c') }],
     ['precision a Proxy', { precision: proxy }], ['alpha a function', { alpha: fn }],
     ['dither a function', { dither: fn }], ['dither a Symbol', { dither: Symbol('d') }], ['dither.method a function', { dither: { method: fn } }],
-    ['width a Symbol', { width: Symbol('w') }], ['an unknown option and a function', { bogus: 1, other: fn }],
+    ['width a Symbol (an option 5.0 removed)', { width: Symbol('w') }], ['an unknown option and a function', { bogus: 1, other: fn }],
     ['a near miss', onprogress], ['transparent a function', { transparent: fn }],
 ];
 const asK = [['a function', fn], ['a Symbol', Symbol('k')], ['a Proxy of a function', proxy], ['an object', {}], ['zero', 0]];
@@ -44,37 +43,18 @@ const asPalette = [
     ['an array holding a Symbol', [Symbol('x'), 1, 2]], ['null', null], ['a class', class Palette {}],
 ];
 
-// Every method that takes the thing, as [label, the main entry's call, the worker's call] over {k, palette, options}.
+// Every call that takes the thing, as [label, the main entry's call, the worker's call] over {k, palette, options}.
 const functionTargets = (w) => [
     ['buildClustering', (a) => ac.buildClustering(pixels(), a.options), (a) => w.buildClustering(pixels(), a.options), ['options']],
     ['buildPalette', (a) => ac.buildPalette(pixels(), a.k, a.options), (a) => w.buildPalette(pixels(), a.k, a.options), ['k', 'options']],
-    ['buildSwatches', (a) => ac.buildSwatches(pixels(), a.k, a.options), (a) => w.buildSwatches(pixels(), a.k, a.options), ['k', 'options']],
     ['quantize', (a) => ac.quantize(pixels(), a.k, a.options), (a) => w.quantize(pixels(), a.k, a.options), ['k', 'options']],
     ['quantizeToIndices', (a) => ac.quantizeToIndices(pixels(), a.k, a.options), (a) => w.quantizeToIndices(pixels(), a.k, a.options), ['k', 'options']],
-    ['quantizeWithPalette', (a) => ac.quantizeWithPalette(pixels(), a.palette, a.options), (a) => w.quantizeWithPalette(pixels(), a.palette, a.options), ['palette', 'options']],
-    ['quantizeToIndicesWithPalette', (a) => ac.quantizeToIndicesWithPalette(pixels(), a.palette, a.options), (a) => w.quantizeToIndicesWithPalette(pixels(), a.palette, a.options), ['palette', 'options']],
+    ['quantize with a palette', (a) => ac.quantize(pixels(), a.palette, a.options), (a) => w.quantize(pixels(), a.palette, a.options), ['palette', 'options']],
+    ['quantizeToIndices with a palette', (a) => ac.quantizeToIndices(pixels(), a.palette, a.options), (a) => w.quantizeToIndices(pixels(), a.palette, a.options), ['palette', 'options']],
+    ['chooseFrom', (a) => ac.chooseFrom(main, a.palette, a.k, a.options), (a) => w.chooseFrom(main, a.palette, a.k, a.options), ['palette', 'k', 'options']],
 ];
 
-// A handle from cluster(): the image is the handle's. The main entry's version is the Clustering method with the same image.
-const imageHandleTargets = (h) => [
-    ['quantize', (a) => main.quantize(pixels(), a.k, a.options), (a) => h().quantize(a.k, a.options), ['k', 'options']],
-    ['quantizeToIndices', (a) => main.quantizeToIndices(pixels(), a.k, a.options), (a) => h().quantizeToIndices(a.k, a.options), ['k', 'options']],
-    ['quantizeWithPalette', (a) => ac.quantizeWithPalette(pixels(), a.palette, a.options), (a) => h().quantizeWithPalette(a.palette, a.options), ['palette', 'options']],
-    ['quantizeToIndicesWithPalette', (a) => ac.quantizeToIndicesWithPalette(pixels(), a.palette, a.options), (a) => h().quantizeToIndicesWithPalette(a.palette, a.options), ['palette', 'options']],
-    ['chooseFrom', (a) => main.chooseFrom(a.palette, a.k, a.options), (a) => h().chooseFrom(a.palette, a.k, a.options), ['palette', 'k', 'options']],
-    ['getPalette', (a) => main.getPalette(a.k), (a) => h().getPalette(a.k), ['k']],
-    ['getSwatches', (a) => main.getSwatches(a.k), (a) => h().getSwatches(a.k), ['k']],
-];
-// A handle from load(): each call gets its image.
-const loadedHandleTargets = (h) => [
-    ['quantize', (a) => main.quantize(pixels(), a.k, a.options), (a) => h().quantize(pixels(), a.k, a.options), ['k', 'options']],
-    ['quantizeToIndices', (a) => main.quantizeToIndices(pixels(), a.k, a.options), (a) => h().quantizeToIndices(pixels(), a.k, a.options), ['k', 'options']],
-    ['chooseFrom', (a) => main.chooseFrom(a.palette, a.k, a.options), (a) => h().chooseFrom(a.palette, a.k, a.options), ['palette', 'k', 'options']],
-    ['getPalette', (a) => main.getPalette(a.k), (a) => h().getPalette(a.k), ['k']],
-    ['getSwatches', (a) => main.getSwatches(a.k), (a) => h().getSwatches(a.k), ['k']],
-];
-
-const defaults = { k: 2, palette: new Uint8Array(palette), options: undefined };
+const defaults = { k: 2, palette: palette.bytes, options: undefined };
 
 const surfaces = [
     ['the shared worker', () => functionTargets(shared)],
@@ -83,26 +63,7 @@ const surfaces = [
 ];
 
 describe('the worker entry reports a wrong argument as the main entry does', () => {
-    const handles = {};
-    const loaded = {};
-    afterAll(async () => { for (const h of [...Object.values(handles), ...Object.values(loaded)]) { await h.release(); } });
-
-    const all = [
-        ...surfaces.map(([name, targets]) => [name, targets]),
-        ['a cluster() handle', () => imageHandleTargets(() => handles.plain)],
-        ['a cluster() handle (transfer)', () => imageHandleTargets(() => handles.moving)],
-        ['a load() handle', () => loadedHandleTargets(() => loaded.plain)],
-        ['a load() handle (transfer)', () => loadedHandleTargets(() => loaded.moving)],
-    ];
-
-    it('has handles to test', async () => {
-        handles.plain = await plain.cluster(pixels());
-        handles.moving = await moving.cluster(pixels());
-        loaded.plain = await plain.load(new Uint8Array(stored));
-        loaded.moving = await moving.load(new Uint8Array(stored));
-    });
-
-    for (const [surface, targets] of all) {
+    for (const [surface, targets] of surfaces) {
         describe(surface, () => {
             for (const [role, values] of [['options', asOptions], ['k', asK], ['palette', asPalette]]) {
                 it(`gives the main entry's error for a wrong ${role}`, async () => {
@@ -141,7 +102,7 @@ describe('the worker entry reports a wrong argument as the main entry does', () 
                 for (const [label, mainCall, workerCall, takes] of targets()) {
                     for (const role of ['k', 'palette']) {
                         if (!takes.includes(role)) { continue; }
-                        const args = { ...defaults, [role]: role === 'k' ? 'two' : null, options: { signal: aborted() } };
+                        const args = { ...defaults, [role]: role === 'k' ? 'two' : [1, 2], options: { signal: aborted() } };
                         const expected = await caught(() => mainCall(args));
                         const got = await caught(() => workerCall(args));
                         try {
@@ -161,7 +122,7 @@ describe('a cold worker (its first call, made before it has started)', () => {
         const calls = [
             [(api) => api.buildPalette(pixels(), 2, value), (cold) => cold.buildPalette(pixels(), 2, value)],
             [(api) => api.quantize(pixels(), 2, value), (cold) => cold.quantize(pixels(), 2, value)],
-            [(api) => api.buildClustering(pixels(), value), (cold) => cold.cluster(pixels(), value)],
+            [(api) => api.buildClustering(pixels(), value), (cold) => cold.buildClustering(pixels(), value)],
         ];
         for (const [mainCall, coldCall] of calls) {
             const cold = createWorker();
@@ -183,27 +144,21 @@ describe('a cold worker (its first call, made before it has started)', () => {
     });
 });
 
-describe('a palette with no colours on a handle, with an aborted signal', () => {
-    // The handle keeps the image's size, not its pixels, so the thread decides whether the empty palette has pixels to map.
+describe('a palette with no colours, with an aborted signal', () => {
+    // An empty palette is an error only when the image has visible pixels to map, so the abort wins when it has none.
     const empty = new Uint8Array(0);
-    const optionsFor = (method) => method === 'quantizeToIndicesWithPalette' ? [{ signal: aborted() }, { signal: aborted(), transparent: 128 }] : [{ signal: aborted() }];
+    const optionsFor = (indexed) => indexed ? [{ signal: aborted() }, { signal: aborted(), transparent: 128 }] : [{ signal: aborted() }];
     it('is the main entry\'s error when the image has visible pixels, and the abort when it has none', async () => {
-        const seen = pixels();
-        const clear = { ...pixels(), data: new Uint8Array(64) };
-        const handle = await plain.cluster(seen);
-        const none = await plain.cluster(clear);
-        try {
-            for (const method of ['quantizeWithPalette', 'quantizeToIndicesWithPalette']) {
-                for (const [name, image, h] of [['visible', pixels(), handle], ['clear', { ...pixels(), data: new Uint8Array(64) }, none]]) {
-                    for (const o of optionsFor(method)) {
-                        const expected = await caught(() => ac[method](image, empty, o));
-                        const got = await caught(() => h[method](empty, o));
-                        expect(got, `${method} ${name}`).toEqual(expected);
-                        expect(expected.code === 'invalid-argument', `${method} ${name}`).toBe(name === 'visible');
-                    }
+        for (const method of ['quantize', 'quantizeToIndices']) {
+            for (const [name, image] of [['visible', pixels], ['clear', () => ({ ...pixels(), data: new Uint8Array(64) })]]) {
+                for (const o of optionsFor(method === 'quantizeToIndices')) {
+                    const expected = await caught(() => ac[method](image(), empty, o));
+                    const got = await caught(() => plain[method](image(), empty, o));
+                    expect(got, `${method} ${name}`).toEqual(expected);
+                    expect(expected.code === 'invalid-argument', `${method} ${name}`).toBe(name === 'visible');
                 }
             }
-        } finally { await handle.release(); await none.release(); }
+        }
     });
 });
 
@@ -215,8 +170,8 @@ describe('createWorker({ transfer: true })', () => {
                 (image) => mover.buildPalette(image, 0),
                 (image) => mover.buildPalette(image, 2, { colorSpace: fn }),
                 (image) => mover.quantize(image, 2, { bogus: 1 }),
-                (image) => mover.quantizeWithPalette(image, null),
-                (image) => mover.cluster(image, { colorSpace: 'x' }),
+                (image) => mover.quantize(image, null),
+                (image) => mover.buildClustering(image, { colorSpace: 'x' }),
                 (image) => mover.quantizeToIndices(image, Symbol('k')),
             ];
             // before the worker has started, and after it has
@@ -229,12 +184,6 @@ describe('createWorker({ transfer: true })', () => {
                 }
                 await mover.init();
             }
-            const handle = await mover.load(new Uint8Array(stored));
-            const sent = pixels();
-            await expect(handle.quantize(sent, 0)).rejects.toMatchObject({ code: 'invalid-argument', argument: 'k' });
-            await expect(handle.quantize(sent, 2, { colorSpace: fn })).rejects.toMatchObject({ code: 'invalid-argument', argument: 'options.colorSpace' });
-            expect(sent.data.length).toBe(64);
-            await handle.release();
             // a good call still moves the buffer
             const good = pixels();
             await mover.buildPalette(good, 2);
@@ -243,25 +192,22 @@ describe('createWorker({ transfer: true })', () => {
     });
 });
 
-describe('a width option that is not a number', () => {
-    // Found by the beta.3 round: with an image that has its own width, a Symbol as options.width was put into the message
-    // text, which throws a TypeError (no code) for a Symbol.
+describe('a width option, which 5.0 removed', () => {
+    // Found by the beta.3 round of 4.0: a Symbol as options.width was put into the message text, which throws a TypeError
+    // (no code). It is an unknown option now, and the message must still be made for any value.
     it.each([['a Symbol', Symbol('w')], ['a function', () => 2], ['a string', '2']])('is a coded error, in the main entry and the worker: %s', async (_, width) => {
-        const withWidth = () => ({ data: new Uint8Array(16).map((_, i) => (i * 37) % 256), format: 'rgba', width: 2, height: 2 });
         const calls = [
-            (api) => api.quantize(withWidth(), 2, { width }),
-            (api) => api.quantizeToIndices(withWidth(), 2, { width }),
-            (api) => api.quantizeWithPalette(withWidth(), palette, { width }),
-            (api) => api.quantizeToIndicesWithPalette(withWidth(), palette, { width }),
-            (api) => api.buildPalette(withWidth(), 2, { width }),
+            (api) => api.quantize(pixels(), 2, { width }),
+            (api) => api.quantizeToIndices(pixels(), 2, { width }),
+            (api) => api.quantize(pixels(), palette, { width }),
+            (api) => api.quantizeToIndices(pixels(), palette, { width }),
+            (api) => api.buildPalette(pixels(), 2, { width }),
         ];
         for (const call of calls) {
             const expected = await caught(() => call(ac));
             expect(expected).toMatchObject({ name: 'Error', code: 'invalid-argument', argument: 'options.width' });
             expect(await caught(() => call(plain))).toEqual(expected);
         }
-        const viaMethod = await caught(() => main.quantize(withWidth(), 2, { width }));
-        expect(viaMethod).toMatchObject({ code: 'invalid-argument', argument: 'options.width' });
     });
 });
 
@@ -278,25 +224,16 @@ describe('a dither option on a function that takes none', () => {
     };
     for (const [name, make] of Object.entries(kinds)) {
         it(`gives the main entry's error for ${name}, whatever the function`, async () => {
-            const clustering = main;
-            const handle = await plain.cluster(pixels());
-            const loaded = await plain.load(new Uint8Array(stored));
             const calls = [
                 [() => ac.buildClustering(pixels(), { dither: make() }), () => plain.buildClustering(pixels(), { dither: make() }), () => shared.buildClustering(pixels(), { dither: make() })],
                 [() => ac.buildPalette(pixels(), 2, { dither: make() }), () => plain.buildPalette(pixels(), 2, { dither: make() }), () => shared.buildPalette(pixels(), 2, { dither: make() })],
-                [() => ac.buildSwatches(pixels(), 2, { dither: make() }), () => plain.buildSwatches(pixels(), 2, { dither: make() }), () => shared.buildSwatches(pixels(), 2, { dither: make() })],
-                [() => clustering.chooseFrom(palette, 2, { dither: make() }), () => handle.chooseFrom(palette, 2, { dither: make() }), () => loaded.chooseFrom(palette, 2, { dither: make() })],
+                [() => ac.chooseFrom(main, palette, 2, { dither: make() }), () => plain.chooseFrom(main, palette, 2, { dither: make() }), () => shared.chooseFrom(main, palette, 2, { dither: make() })],
             ];
-            try {
-                for (const [viaMain, viaWorker, viaOther] of calls) {
-                    const expected = await caught(viaMain);
-                    expect(expected, name).toMatchObject({ code: 'invalid-argument', argument: 'options.dither' });
-                    expect(await caught(viaWorker), name).toEqual(expected);
-                    expect(await caught(viaOther), name).toEqual(expected);
-                }
-            } finally {
-                await handle.release();
-                await loaded.release();
+            for (const [viaMain, viaWorker, viaOther] of calls) {
+                const expected = await caught(viaMain);
+                expect(expected, name).toMatchObject({ code: 'invalid-argument', argument: 'options.dither' });
+                expect(await caught(viaWorker), name).toEqual(expected);
+                expect(await caught(viaOther), name).toEqual(expected);
             }
         });
     }

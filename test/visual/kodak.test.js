@@ -77,7 +77,7 @@ describe('kodak visual — AC vs NeuQuant', () => {
                 writeOutput(`${image.name}-original`, rgba, width, height);
 
                 // agglomerative-clustering
-                const acResult = await acQuantize(rgba, k);
+                const acResult = (await acQuantize({ data: rgba, format: 'rgba', width, height }, k)).data;
                 writeOutput(`${image.name}-ac-k${k}`, acResult, width, height);
 
                 // NeuQuant

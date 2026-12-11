@@ -3,14 +3,14 @@
 import { createWorker, buildPalette, terminate, init, isCodedError, errorCodes, Palette, version } from 'agglomerative-clustering/worker';
 import type { ErrorCode } from 'agglomerative-clustering';
 
-declare const bytes: Uint8Array;
+declare const image: { data: Uint8Array; format: 'rgba'; width: number; height: number };
 
 async function main() {
     await init({ script: './vendor/agglomerative-clustering/worker-thread.mjs' });
-    const palette: Palette = await buildPalette(bytes, 8);
+    const palette: Palette = await buildPalette(image, 8);
     const worker = createWorker({ transfer: true, script: new URL('file:///app/dist/worker-thread.mjs') });
-    const mine: Palette = await worker.buildPalette(bytes, 4);
-    try { await worker.buildPalette(bytes, 0); } catch (error) { if (isCodedError(error)) {const code: ErrorCode = error.code; void code;} }
+    const mine: Palette = await worker.buildPalette(image, 4);
+    try { await worker.buildPalette(image, 0); } catch (error) { if (isCodedError(error)) {const code: ErrorCode = error.code; void code;} }
     const codes: readonly ErrorCode[] = errorCodes;
     const v: string = version;
     await worker.terminate();

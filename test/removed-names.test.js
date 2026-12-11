@@ -1,6 +1,9 @@
-// 4.0 removed the names 3.4 and 3.8 deprecated, in both entries: the get… functions that cluster an image, and the
-// …FromClustering functions (docs/migrating.md has the 4.0 form of each). What stays: the methods on a clustering and on
-// worker handles, which keep the get… names, and the internals the methods run through.
+// Names that majors removed, in both entries. 4.0 removed the names 3.4 and 3.8 deprecated: the get… functions that
+// cluster an image, and the …FromClustering functions. 5.0 removed the …WithPalette functions and buildSwatches (a palette,
+// or a clustering's getSwatches, takes their place), the methods on a clustering that map an image (quantize and
+// quantizeToIndices take its palette instead; chooseFrom is a function), and worker handles (cluster, load, release, the
+// handle… wire names and the invalid-handle code). docs/migrating.md has the replacement for each. What stays: the cuts on
+// a clustering, which keep the get… names.
 import { describe, it, expect, afterAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -13,8 +16,11 @@ import { timeLimit } from './timeout.js';
 
 const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const removed = ['getClustering', 'getPalette', 'getSwatches', 'getPaletteFromClustering', 'getSwatchesFromClustering', 'getClusteringInfo', 'quantizeFromClustering', 'quantizeToIndicesFromClustering'];
-const image = new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255);
+const removedIn4 = ['getClustering', 'getPalette', 'getSwatches', 'getPaletteFromClustering', 'getSwatchesFromClustering', 'getClusteringInfo', 'quantizeFromClustering', 'quantizeToIndicesFromClustering'];
+const removedIn5 = ['buildSwatches', 'quantizeWithPalette', 'quantizeToIndicesWithPalette'];
+const removed = [...removedIn4, ...removedIn5];
+const handleWireNames = ['cluster', 'load', 'release', 'handleGetClustering', 'handleGetPalette', 'handleGetSwatches', 'handleGetClusteringInfo', 'handleChooseFrom', 'handleQuantize', 'handleQuantizeToIndices', 'handleQuantizeImage', 'handleQuantizeToIndicesImage', 'handleQuantizeWithPalette', 'handleQuantizeToIndicesWithPalette'];
+const image = { data: new Uint8Array(4 * 64).map((_, i) => (i * 37 + 11) & 255), format: 'rgba', width: 8, height: 8 };
 
 afterAll(() => workerEntry.terminate());
 
@@ -24,45 +30,43 @@ describe('the removed names', () => {
         const entries = { main, workerEntry, 'index.cjs': require('../dist/index.cjs'), 'worker.cjs': require('../dist/worker.cjs') };
         for (const [label, entry] of Object.entries(entries)) {
             for (const name of removed) {expect(Object.keys(entry), `${label} exports ${name}`).not.toContain(name);}
-            for (const name of ['buildClustering', 'buildPalette', 'buildSwatches']) {expect(typeof entry[name], `${label} ${name}`).toBe('function');}
+            for (const name of ['buildClustering', 'buildPalette', 'quantize', 'quantizeToIndices', 'chooseFrom']) {expect(typeof entry[name], `${label} ${name}`).toBe('function');}
         }
     });
 
-    it('are not on a worker instance, and the handle methods stay', async () => {
+    it('are not on a worker instance, which has no handles', () => {
         const worker = workerEntry.createWorker();
         try {
-            for (const name of removed) {expect(worker[name], `worker.${name}`).toBeUndefined();}
-            const handle = await worker.cluster(image);
-            for (const name of ['getClustering', 'getPalette', 'getSwatches', 'getClusteringInfo', 'quantize', 'quantizeToIndices', 'chooseFrom']) {
-                expect(typeof handle[name], `handle.${name}`).toBe('function');
-            }
-            await handle.release();
-            const loaded = await worker.load(await main.buildClustering(image));
-            for (const name of ['getPalette', 'getSwatches', 'getClusteringInfo', 'quantize', 'quantizeToIndices', 'chooseFrom']) {
-                expect(typeof loaded[name], `loaded.${name}`).toBe('function');
-            }
-            await loaded.release();
+            for (const name of [...removed, 'cluster', 'load']) {expect(worker[name], `worker.${name}`).toBeUndefined();}
         } finally {
-            await worker.terminate();
+            worker.terminate();
         }
     });
 
-    it('leave every method on Clustering in place', async () => {
+    it('leave the cuts on Clustering, and only them', async () => {
         const clustering = await main.buildClustering(image);
-        for (const name of ['getPalette', 'getSwatches', 'getClusteringInfo', 'quantize', 'quantizeToIndices', 'chooseFrom']) {
+        for (const name of ['getPalette', 'getSwatches', 'getClusteringInfo', 'toJSON']) {
             expect(typeof clustering[name], `clustering.${name}`).toBe('function');
         }
+        for (const name of ['quantize', 'quantizeToIndices', 'chooseFrom']) {
+            expect(clustering[name], `clustering.${name}`).toBeUndefined();
+        }
     });
 
-    it('are not in the built files, as a function or an export', () => {
+    it('drop invalid-handle from the error codes', () => {
+        expect(main.errorCodes).not.toContain('invalid-handle');
+    });
+
+    it('are not in the built files, as a function, an export or a wire name', () => {
         const dist = join(root, 'dist');
         const files = readdirSync(dist).filter((file) => /\.(mjs|cjs)$/.test(file) && !/^clustering\./.test(file));
         expect(files.length).toBeGreaterThan(4);
         for (const file of files) {
             const text = readFileSync(join(dist, file), 'utf8');
-            for (const name of ['getPaletteFromClustering', 'getSwatchesFromClustering']) {
+            for (const name of ['getPaletteFromClustering', 'getSwatchesFromClustering', ...removedIn5, ...handleWireNames.filter((name) => name.startsWith('handle'))]) {
                 expect(new RegExp(`\\b${name}\\b`).test(text), `${file} still has ${name}`).toBe(false);
             }
+            expect(text.includes("'invalid-handle'"), `${file} still has invalid-handle`).toBe(false);
             expect(/export\s+(const|function)\s+(getClustering|getPalette|getSwatches|getClusteringInfo)\b/.test(text), `${file} exports a removed name`).toBe(false);
             expect(/\bexports\.(getClustering|getPalette|getSwatches|getClusteringInfo|quantizeFromClustering|quantizeToIndicesFromClustering)\b/.test(text), `${file} exports a removed name (CommonJS)`).toBe(false);
         }
@@ -70,7 +74,11 @@ describe('the removed names', () => {
 
     it('are not called in the user docs (the migration notes name them on purpose)', () => {
         const docs = ['README.md', 'docs/api.md', 'docs/guides.md', 'docs/environments.md', 'docs/performance.md', 'docs/troubleshooting.md', 'docs/how-it-works.md', 'docs/stability.md'];
-        const calls = [/\bgetPaletteFromClustering\b/, /\bgetSwatchesFromClustering\b/, /\bquantizeFromClustering\b/, /\bquantizeToIndicesFromClustering\b/, /(?<![.\w])getClusteringInfo\(\s*c/, /\bworker\.getClusteringInfo\b/];
+        const calls = [
+            /\bgetPaletteFromClustering\b/, /\bgetSwatchesFromClustering\b/, /\bquantizeFromClustering\b/, /\bquantizeToIndicesFromClustering\b/, /(?<![.\w])getClusteringInfo\(\s*c/, /\bworker\.getClusteringInfo\b/,
+            /\bbuildSwatches\b/, /\bquantizeWithPalette\b/, /\bquantizeToIndicesWithPalette\b/, /\bclustering\.(quantize|quantizeToIndices|chooseFrom)\(/,
+            /\bworker\.(cluster|load)\(/, /\bhandle\.(release|getPalette|quantize)\b/, /\binvalid-handle\b/,
+        ];
         for (const file of docs) {
             const text = readFileSync(join(root, file), 'utf8');
             for (const pattern of calls) {expect(pattern.test(text), `${file} names a removed function (${pattern})`).toBe(false);}
@@ -83,20 +91,18 @@ describe('the removed names', () => {
         const messages = [
             (await main.buildPalette(clustering, 4).catch((e) => e)).message,
             (await main.buildPalette(palette, 4).catch((e) => e)).message,
-            (await main.quantizeWithPalette(image, clustering).catch((e) => e)).message,
-            (await clustering.getPalette.call(palette, 4).catch((e) => e)).message,
-            (await clustering.getPalette.call(new Uint8Array(9), 4).catch((e) => e)).message,
-            (await clustering.getPalette(4, {}).catch((e) => e)).message,
-            (await clustering.quantize.call(undefined, image, 4).catch((e) => e)).message,
+            (await main.quantize(image, clustering).catch((e) => e)).message,
+            (await main.chooseFrom(clustering.bytes, palette, 1).catch((e) => e)).message,
+            (() => {try {clustering.getPalette(4, {});} catch (e) {return e.message;}})(),
+            (() => {try {new main.Clustering(new Uint8Array(9));} catch (e) {return e.message;}})(),
         ];
         for (const message of messages) {
             expect(message).toBeTruthy();
             for (const name of removed) {expect(message, message).not.toMatch(new RegExp(`(?<![.\\w])${name}\\b`));}
+            expect(message).not.toMatch(/clustering\.(quantize|quantizeToIndices|chooseFrom)\(/);
         }
         expect(messages[0]).toContain('clustering.getPalette(k)');
-        expect(messages[0]).toContain('clustering.quantize(image, k)');
         expect(messages[2]).toContain('clustering.getPalette(k)');
-        expect(messages[3]).toContain('clustering.getPalette(k)');
     });
 
     it('give a palette passed to new Clustering the same hint as the functions', () => {
@@ -121,7 +127,7 @@ describe('a worker script from another version', () => {
         `);
         return { script, done: () => rmSync(folder, { recursive: true, force: true }) };
     };
-    const calls = (worker) => [() => worker.buildPalette(image, 4), () => worker.buildClustering(image), () => worker.buildSwatches(image, 4)];
+    const calls = (worker) => [() => worker.buildPalette(image, 4), () => worker.buildClustering(image), () => worker.quantize(image, 4)];
     const message = (theirs) => `The worker script is from another version of agglomerative-clustering (${theirs}; this is ${main.version}). Serve all of the package's dist/ files from this version.`;
 
     // A thread from before 3.4 has no build… names and no handshake: it answers every call as a method it doesn't know.
@@ -190,7 +196,7 @@ describe('a worker script from another version', () => {
         const worker = workerEntry.createWorker();
         try {
             const fractions = [];
-            expect(await worker.buildPalette(image, 4, { onProgress: (fraction) => fractions.push(fraction) })).toEqual(await main.buildPalette(image, 4));
+            expect((await worker.buildPalette(image, 4, { onProgress: (fraction) => fractions.push(fraction) })).toJSON()).toEqual((await main.buildPalette(image, 4)).toJSON());
             expect(fractions.length).toBeGreaterThan(0);
             const controller = new AbortController();
             const call = worker.buildClustering(image, { signal: controller.signal });

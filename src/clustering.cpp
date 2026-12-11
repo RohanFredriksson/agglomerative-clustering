@@ -837,49 +837,6 @@ std::vector<uint8_t> _get_palette_from_clustering(const uint8_t* clustering, siz
 
 }
 
-// The weight, in pixels, of each colour in the k-colour palette (in the palette's order), from a version 3
-// clustering. Clusters are followed by their split-order index, since different clusters can share a colour;
-// each palette colour's weight is the total of the clusters with that colour. Returns nothing for clusterings
-// without weights (versions 1 and 2), or whose records don't fit together: a parent that isn't an earlier cluster
-// with the record's merged colour, a lighter half heavier than its parent, or a cluster colour not in the palette.
-// Clusterings are untrusted bytes, and an exception here would abort the module (it is built without them).
-std::vector<double> _get_palette_weights(const uint8_t* clustering, size_t clustering_length, int k) {
-
-    std::vector<double> weights;
-    ClusteringView view = read_clustering(clustering, clustering_length);
-    if (!view.valid || view.version < 3 || k < 1) {return weights;}
-    bool valid = false;
-    std::vector<uint8_t> palette = _get_palette_from_clustering(clustering, clustering_length, k, valid);
-    if (!valid || view.empty) {return weights;}
-
-    const double pixels = std::ldexp(1.0, clustering[7]) / (clustering[6] == 1 ? 255.0 : 1.0);
-    const size_t splits = std::min(size_t(k - 1), view.merges);
-    auto key = [&](size_t offset) {return (uint32_t(view.body[offset]) << 16) | (uint32_t(view.body[offset + 1]) << 8) | uint32_t(view.body[offset + 2]);};
-    std::vector<uint32_t> colour = {key(0)};
-    std::vector<uint32_t> weight = {read_u32(clustering + 8)};
-    for (size_t i = 0; i < splits; i++) {
-        const size_t at = 3 + view.record * i;
-        const uint32_t parent = read_u32(view.body + at + 9), light = read_u32(view.body + at + 13);
-        if (parent > i || colour[parent] != key(at) || light > weight[parent]) {return weights;}
-        weight[parent] -= light;
-        colour[parent] = key(at + 3);
-        weight.push_back(light);
-        colour.push_back(key(at + 6));
-    }
-
-    // The palette's colours are distinct, so each one's index in the table is its place in the palette.
-    AgglomerativeClustering::AgglomerativeHistogram slot;
-    for (size_t j = 0; j < palette.size() / 3; j++) {slot.add((uint32_t(palette[3 * j]) << 16) | (uint32_t(palette[3 * j + 1]) << 8) | uint32_t(palette[3 * j + 2]));}
-    std::vector<double> totals(palette.size() / 3, 0.0);
-    for (size_t id = 0; id < colour.size(); id++) {
-        const int64_t found = slot.find(colour[id]);
-        if (found < 0) {return weights;}
-        totals[size_t(found)] += weight[id] * pixels;
-    }
-    return totals;
-
-}
-
 // lround for a float in [0, 2^23): adding the largest float below one half and truncating gives the integer that rounding halves away
 // from zero gives, without lroundf's call. Exhaustively checked against lround over every non-negative float up to 65,535
 // (1,199,570,689 values) by native/round_check.cpp, which CI runs. The dither targets are clamped to [0, limit] first, and MappingJob
@@ -1806,14 +1763,6 @@ uint8_t* get_palette_from_clustering(uint8_t* clustering_data, int clustering_le
 }
 
 EMSCRIPTEN_KEEPALIVE
-uint8_t* get_palette_weights(uint8_t* clustering_data, int clustering_length, int k) {
-    std::vector<double> weights = _get_palette_weights(clustering_data, clustering_length, k);
-    uint8_t* output = allocate_variable_size(weights.size() * sizeof(double));
-    if (!weights.empty()) {std::memcpy(output + 4, weights.data(), weights.size() * sizeof(double));}
-    return output;
-}
-
-EMSCRIPTEN_KEEPALIVE
 uint8_t* quantize(uint8_t* image_data, int image_length, int image_format, int k, int color_space, int precision, int weight_alpha, double dither, int dither_method, int dither_steps, int width, int transparent) {
     std::vector<uint8_t> clustering = _get_clustering(image_data, image_length, image_format, ColorSpace(color_space), precision, weight_alpha != 0, transparent);
     bool valid = false;
@@ -1821,16 +1770,6 @@ uint8_t* quantize(uint8_t* image_data, int image_length, int image_format, int k
     // Made a moment ago, so it is valid; if the check ever disagreed, the caller hears of it rather than getting an empty palette.
     if (!valid) {return nullptr;}
     return _quantize(image_data, image_length, image_format, palette.data(), palette.size(), ColorSpace(color_space), dither, dither_method, dither_steps, width);
-}
-
-EMSCRIPTEN_KEEPALIVE
-// A negative `color_space` matches in the space the clustering was made in.
-uint8_t* quantize_with_clustering(uint8_t* image_data, int image_length, int image_format, uint8_t* clustering_data, int clustering_length, int k, int color_space, double dither, int dither_method, int dither_steps, int width) {
-    bool valid = false;
-    std::vector<uint8_t> palette = _get_palette_from_clustering(clustering_data, clustering_length, k, valid);
-    if (!valid) {return nullptr;}
-    ColorSpace space = color_space < 0 ? read_clustering(clustering_data, clustering_length).color_space : ColorSpace(color_space);
-    return _quantize(image_data, image_length, image_format, palette.data(), palette.size(), space, dither, dither_method, dither_steps, width);
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -1846,16 +1785,6 @@ uint8_t* quantize_indices(uint8_t* image_data, int image_length, int image_forma
     // Made a moment ago, so it is valid; if the check ever disagreed, the caller hears of it rather than getting an empty palette.
     if (!valid) {return nullptr;}
     return _quantize_indices(image_data, image_length, image_format, palette.data(), palette.size(), ColorSpace(color_space), dither, dither_method, dither_steps, width, transparent);
-}
-
-EMSCRIPTEN_KEEPALIVE
-// A negative `color_space` matches in the space the clustering was made in.
-uint8_t* quantize_indices_with_clustering(uint8_t* image_data, int image_length, int image_format, uint8_t* clustering_data, int clustering_length, int k, int color_space, double dither, int dither_method, int dither_steps, int width, int transparent) {
-    bool valid = false;
-    std::vector<uint8_t> palette = _get_palette_from_clustering(clustering_data, clustering_length, colours_for_entries(image_data, image_length, image_format, transparent, k), valid);
-    if (!valid) {return nullptr;}
-    ColorSpace space = color_space < 0 ? read_clustering(clustering_data, clustering_length).color_space : ColorSpace(color_space);
-    return _quantize_indices(image_data, image_length, image_format, palette.data(), palette.size(), space, dither, dither_method, dither_steps, width, transparent);
 }
 
 EMSCRIPTEN_KEEPALIVE

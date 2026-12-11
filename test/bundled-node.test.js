@@ -20,8 +20,8 @@ const run = async (option, name) => {
     const result = await build({
         stdin: {
             contents: `const ac = require(${JSON.stringify(resolve(root, 'dist/index.cjs'))});
-                ac.init(${option}).then(() => ac.buildPalette(new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), 2))
-                    .then((p) => console.log(p.length), (e) => console.log(e.code + ': ' + e.message));`,
+                ac.init(${option}).then(() => ac.buildPalette({ data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), format: 'rgba', width: 2, height: 1 }, 2))
+                    .then((p) => console.log(p.size), (e) => console.log(e.code + ': ' + e.message));`,
             resolveDir: root,
         },
         bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'silent',
@@ -37,9 +37,9 @@ const run = async (option, name) => {
 describe('init({ wasm }) in a CommonJS bundle for Node', () => {
 
     it('loads the .wasm from a path, a file: URL string and a URL', async () => {
-        expect(await run(`{ wasm: ${JSON.stringify(wasm)} }`, 'path')).toBe('6');
-        expect(await run(`{ wasm: ${JSON.stringify(pathToFileURL(wasm).href)} }`, 'file-url')).toBe('6');
-        expect(await run(`{ wasm: new URL(${JSON.stringify(pathToFileURL(wasm).href)}) }`, 'url')).toBe('6');
+        expect(await run(`{ wasm: ${JSON.stringify(wasm)} }`, 'path')).toBe('2');
+        expect(await run(`{ wasm: ${JSON.stringify(pathToFileURL(wasm).href)} }`, 'file-url')).toBe('2');
+        expect(await run(`{ wasm: new URL(${JSON.stringify(pathToFileURL(wasm).href)}) }`, 'url')).toBe('2');
     }, timeLimit(60000));
 
     it('names the path when the file is not there, and says what to do without one', async () => {

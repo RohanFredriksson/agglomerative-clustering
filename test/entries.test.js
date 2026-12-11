@@ -1,6 +1,6 @@
-// IndexedImage.entries (4.5.0): the same bytes as `palette`, under the name 5.0 gives them (where `palette` becomes the
-// colours without the transparent entry). Every call that returns indices gives it, on both entries, through a worker of
-// your own, the shared worker and the handles.
+// IndexedImage in 5.0: `entries` is the encoder's bytes (a Uint8Array, the transparent entry last), and `palette` the
+// colours without it (a Palette, for mapping the next image). Every call that returns indices gives both, on both
+// entries, through a worker of your own and the shared worker.
 import { describe, it, expect, afterAll } from 'vitest';
 import * as ac from '../dist/index.mjs';
 import * as workerEntry from '../dist/worker.mjs';
@@ -12,39 +12,38 @@ const image = { data: photo, format: 'rgba', width: w, height: h };
 const worker = workerEntry.createWorker();
 afterAll(() => {worker.terminate(); workerEntry.terminate();});
 
-const sameAsPalette = (result) => {
-    expect(result.entries).toBeInstanceOf(ac.Palette);
-    expect(result.entries.colorSpace).toBe(result.palette.colorSpace);
-    expect(Array.from(result.entries)).toEqual(Array.from(result.palette));
-    expect(result.entries, 'one object, on every entry').toBe(result.palette);
+const check = (result, space) => {
+    expect(result.entries).toBeInstanceOf(Uint8Array);
+    expect(result.palette).toBeInstanceOf(ac.Palette);
+    expect(result.palette.colorSpace).toBe(space);
+    const colours = result.transparentIndex === null ? result.entries : result.entries.subarray(0, 3 * result.transparentIndex);
+    expect(result.palette.bytes).toEqual(colours);
+    if (result.transparentIndex !== null) {expect(result.transparentIndex).toBe(result.entries.length / 3 - 1);}
+    expect([result.width, result.height]).toEqual([w, h]);
+    expect('colors' in result).toBe(false);
 };
 
-describe('IndexedImage.entries', () => {
+describe('IndexedImage', () => {
 
-    it.each([['main entry', ac], ['createWorker()', worker], ['shared worker', workerEntry]])('equals palette in every call that returns indices (%s)', async (_, api) => {
+    it.each([['main entry', ac], ['createWorker()', worker], ['shared worker', workerEntry]])('has entries and palette in every call that returns indices (%s)', async (_, api) => {
         const palette = await ac.buildPalette(image, 6, { colorSpace: 'oklab' });
         for (const transparent of [true, false]) {
-            sameAsPalette(await api.quantizeToIndices(image, 8, { transparent }));
-            sameAsPalette(await api.quantizeToIndices(image, palette, { transparent }));
-            sameAsPalette(await api.quantizeToIndicesWithPalette(image, palette, { transparent }));
+            check(await api.quantizeToIndices(image, 8, { transparent }), 'rgb');
+            check(await api.quantizeToIndices(image, 8, { transparent, colorSpace: 'oklab' }), 'oklab');
+            const given = await api.quantizeToIndices(image, palette, { transparent });
+            check(given, 'oklab');
+            // A palette you give is used as given: its colours are the first entries, in your order.
+            expect(given.entries.subarray(0, palette.bytes.length)).toEqual(palette.bytes);
         }
     });
 
-    it('equals palette from a clustering and from both kinds of handle', async () => {
-        const clustering = await ac.buildClustering(image, { transparent: true });
-        sameAsPalette(await clustering.quantizeToIndices(image, 8));
-        const handle = await worker.cluster(image, { transparent: true });
-        sameAsPalette(await handle.quantizeToIndices(8));
-        sameAsPalette(await handle.quantizeToIndicesWithPalette(await clustering.getPalette(4)));
-        const loaded = await worker.load(clustering);
-        sameAsPalette(await loaded.quantizeToIndices(image, 8));
-        await handle.release();
-        await loaded.release();
-    });
-
-    it('holds the transparent entry, which colors leaves out', async () => {
-        const result = await ac.quantizeToIndices(image, 8, { transparent: true });
-        expect(result.transparentIndex).toBe(result.entries.length / 3 - 1);
-        expect(result.colors.length).toBe(result.entries.length - 3);
+    it('palette maps the next image to the same entries; entries would add the transparent one as a colour', async () => {
+        const first = await ac.quantizeToIndices(image, 8, { transparent: true });
+        expect(first.transparentIndex).not.toBeNull();
+        const next = await ac.quantizeToIndices(image, first.palette, { transparent: true });
+        expect(next.entries).toEqual(first.entries);
+        expect(next.indices).toEqual(first.indices);
+        const wrong = await ac.quantizeToIndices(image, first.entries, { transparent: true });
+        expect(wrong.entries.length).toBe(first.entries.length + 3);
     });
 });

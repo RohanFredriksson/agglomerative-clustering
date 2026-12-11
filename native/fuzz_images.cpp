@@ -100,8 +100,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     std::free(quantize_with_palette(image.data(), length, format, palette.data(), int(palette.size()), color_space, dither, method, steps, map_width));
     std::free(quantize_indices_with_palette(image.data(), length, format, palette.data(), int(palette.size()), color_space, dither, method, steps, map_width, transparent));
-    // And with the clustering just made, cut to k, as the …FromClustering functions do.
-    std::free(quantize_indices_with_clustering(image.data(), length, format, whole + 4, int(whole_length), k, -1, dither, method, steps, map_width, transparent));
+    // And with the clustering just made, cut to k, as a sliced quantizeToIndices(image, k) does.
+    if (MappingTask* task = mapping_job_start(image.data(), length, format, nullptr, 0, whole + 4, int(whole_length), k, -1, dither, method, steps, map_width, 1, transparent)) {
+        while (mapping_job_step(task, 1e9) < 1000) {}
+        std::free(mapping_job_result(task));
+        mapping_job_free(task);
+    } else {
+        std::abort();
+    }
     std::free(whole);
     return 0;
 }

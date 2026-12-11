@@ -2,17 +2,17 @@
 // white). Clamping the target to the RGB cube used to throw away the error that should move later pixels to other
 // entries: flat cyan with the 7-colour e-ink palette came out solid blue.
 import { describe, it, expect } from 'vitest';
-import { quantizeToIndicesWithPalette, quantizeToIndices } from '../dist/index.mjs';
+import { quantizeToIndices, Palette } from '../dist/index.mjs';
 
 const eink = [0, 0, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 255, 128, 0];
 const flat = (rgb, size = 64) => {
     const data = new Uint8Array(size * size * 4);
     for (let i = 0; i < size * size; i++) {data.set([...rgb, 255], 4 * i);}
-    return { data, format: 'rgba', width: size };
+    return { data, format: 'rgba', width: size, height: size };
 };
 // The mean colour of the dithered result, and the share of each entry.
-const outcome = async (rgb, palette, options = {}) => {
-    const { indices } = await quantizeToIndicesWithPalette(flat(rgb), palette, { dither: true, ...options });
+const outcome = async (rgb, palette, { colorSpace = 'rgb', ...options } = {}) => {
+    const { indices } = await quantizeToIndices(flat(rgb), new Palette(palette, colorSpace), { dither: true, ...options });
     const entries = palette.length / 3;
     const shares = new Array(entries).fill(0);
     for (const index of indices) {shares[index] += 1 / indices.length;}
@@ -52,7 +52,7 @@ describe('dithering to colours the palette cannot reach', () => {
         const grey = await outcome([128, 128, 128], [0, 0, 0, 255, 255, 255]);
         expect(Math.abs(grey.mean[0] - 128)).toBeLessThan(2);
         const { indices, palette } = await quantizeToIndices(flat([30, 200, 90], 32), 3, { dither: true });
-        expect(Math.max(...indices)).toBeLessThan(palette.length / 3);
+        expect(Math.max(...indices)).toBeLessThan(palette.size);
     });
 
 });

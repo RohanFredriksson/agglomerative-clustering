@@ -5,7 +5,12 @@ import { createCanvas } from 'canvas';
 import { writeFileSync, mkdirSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { quantize, buildPalette } from '../../dist/index.mjs';
+import * as ac from '../../dist/index.mjs';
+
+// The fixtures are W x H RGBA bytes; these give the mapped bytes and the palette's bytes.
+const sized = (data) => ({ data, format: 'rgba', width: W, height: H });
+const quantize = async (data, k) => (await ac.quantize(sized(data), k)).data;
+const buildPalette = async (data, k) => (await ac.buildPalette(sized(data), k)).bytes;
 
 const OUTPUT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), 'output', 'synthetic');
 mkdirSync(OUTPUT_DIR, { recursive: true });

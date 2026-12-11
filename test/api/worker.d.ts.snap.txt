@@ -1,6 +1,5 @@
 /// <reference lib="esnext.disposable" />
-import type { ImageLike, RawImage, PlatformImageData, ClusteringOptions, MappingOptions, QuantizeOptions, QuantizeIndexOptions, MappingIndexOptions, IndexOptions, IndexedImage, ClusteringInfo, InitOptions, ImageResult, PaletteLike, Swatches, ChooseOptions, PaletteChoice, } from './index.js';
-import type { Palette, Clustering } from './index.js';
+import type { InitOptions, Engine } from './index.js';
 export { Palette } from './index.js';
 export { Clustering } from './index.js';
 export { errorCodes } from './index.js';
@@ -8,15 +7,7 @@ export { colorSpaces, imageFormats, alphaModes, ditherMethods, ditherSteps } fro
 export { isCodedError } from './index.js';
 export const version: string;
 export const formatVersion: number;
-export type { ImageFormat, RawImage, ImageLike, PaletteLike, PlatformImageData, ImageResult, WasmModule, ColorSpace, AlphaMode, DitherMethod, DitherOptions, DitherSteps, ClusteringOptions, MappingOptions, QuantizeOptions, ErrorCode, ErrorArgument, CodedError, InitOptions, ProgressOptions, CancelOptions, IndexOptions, QuantizeIndexOptions, MappingIndexOptions, IndexedImage, ClusteringInfo, Swatches, ChooseOptions, PaletteChoice, } from './index.js';
-type SizedImage = PlatformImageData | (RawImage & {
-    width: number;
-    height: number;
-});
-type CountOptions = Omit<QuantizeOptions, 'width'>;
-type CountIndexOptions = Omit<QuantizeIndexOptions, 'width'>;
-type PaletteMapOptions = Omit<MappingOptions, 'colorSpace' | 'width'>;
-type PaletteIndexMapOptions = Omit<MappingOptions & IndexOptions, 'colorSpace' | 'width'>;
+export type { ImageFormat, RawImage, ImageLike, PaletteLike, PlatformImageData, ImageResult, WasmModule, ColorSpace, AlphaMode, DitherMethod, DitherOptions, DitherSteps, ClusteringOptions, MappingOptions, QuantizeOptions, QuantizeIndexOptions, PaletteOptions, PaletteIndexOptions, IndexOptions, ProgressOptions, ErrorCode, ErrorArgument, CodedError, InitOptions, IndexedImage, ClusteringInfo, Swatches, ChooseOptions, PaletteChoice, SavedPalette, SavedClustering, Engine, } from './index.js';
 export interface WorkerOptions {
     transfer?: boolean | undefined;
     wasm?: InitOptions['wasm'] | undefined;
@@ -25,64 +16,15 @@ export interface WorkerOptions {
 export interface SharedInitOptions extends InitOptions {
     script?: string | URL | undefined;
 }
-export interface ClusteringHandle<Image extends ImageLike = ImageLike> {
-    getClustering(): Promise<Clustering>;
-    getPalette(k: number): Promise<Palette>;
-    getSwatches(k: number): Promise<Swatches>;
-    getClusteringInfo(): Promise<ClusteringInfo>;
-    chooseFrom(palette: PaletteLike, k: number, options?: ChooseOptions): Promise<PaletteChoice>;
-    quantize(k: number, options?: MappingOptions): Promise<Image>;
-    quantizeToIndices(k: number, options?: MappingIndexOptions): Promise<IndexedImage>;
-    quantizeWithPalette(palette: PaletteLike, options?: MappingOptions): Promise<Image>;
-    quantizeToIndicesWithPalette(palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
-    release(): Promise<void>;
-    [Symbol.asyncDispose](): Promise<void>;
-}
-export interface LoadedClusteringHandle {
-    getPalette(k: number): Promise<Palette>;
-    getSwatches(k: number): Promise<Swatches>;
-    getClusteringInfo(): Promise<ClusteringInfo>;
-    chooseFrom(palette: PaletteLike, k: number, options?: ChooseOptions): Promise<PaletteChoice>;
-    quantize<Image extends ImageLike>(image: Image, k: number, options?: MappingOptions): Promise<ImageResult<Image>>;
-    quantizeToIndices(image: ImageLike, k: number, options?: MappingIndexOptions): Promise<IndexedImage>;
-    release(): Promise<void>;
-    [Symbol.asyncDispose](): Promise<void>;
-}
-export interface AgglomerativeWorker {
-    init(options?: InitOptions): Promise<void>;
-    buildClustering(image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
-    buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
-    buildPalette(image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
-    buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
-    buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Swatches>;
-    quantize: {
-        <Image extends SizedImage>(image: Image, k: number, options?: CountOptions): Promise<ImageResult<Image>>;
-        <Image extends SizedImage>(image: Image, palette: PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<Image>>;
-        <Image extends SizedImage>(image: Image, colors: number | PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<Image>>;
-        <Image extends ImageLike>(image: Image, k: number, options?: QuantizeOptions): Promise<ImageResult<Image>>;
-        <Image extends ImageLike>(image: Image, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
-    };
-    quantizeWithPalette<Image extends ImageLike>(image: Image, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<Image>>;
-    quantizeToIndices: {
-        (image: SizedImage, k: number, options?: CountIndexOptions): Promise<IndexedImage>;
-        (image: SizedImage, palette: PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
-        (image: SizedImage, colors: number | PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
-        (image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
-        (image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
-    };
-    quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
-    cluster<Image extends ImageLike>(image: Image, options?: ClusteringOptions): Promise<ClusteringHandle<ImageResult<Image>>>;
-    load(clustering: Clustering | Uint8Array): Promise<LoadedClusteringHandle>;
+export interface AgglomerativeWorker extends Engine {
     terminate(): Promise<void>;
     [Symbol.asyncDispose](): Promise<void>;
 }
 export function createWorker(options?: WorkerOptions): AgglomerativeWorker;
 export function terminate(): Promise<void>;
 export function init(options?: SharedInitOptions): Promise<void>;
-export const buildClustering: AgglomerativeWorker['buildClustering'];
-export const buildPalette: AgglomerativeWorker['buildPalette'];
-export const buildSwatches: AgglomerativeWorker['buildSwatches'];
-export const quantize: AgglomerativeWorker['quantize'];
-export const quantizeWithPalette: AgglomerativeWorker['quantizeWithPalette'];
-export const quantizeToIndices: AgglomerativeWorker['quantizeToIndices'];
-export const quantizeToIndicesWithPalette: AgglomerativeWorker['quantizeToIndicesWithPalette'];
+export const buildClustering: Engine['buildClustering'];
+export const buildPalette: Engine['buildPalette'];
+export const quantize: Engine['quantize'];
+export const quantizeToIndices: Engine['quantizeToIndices'];
+export const chooseFrom: Engine['chooseFrom'];

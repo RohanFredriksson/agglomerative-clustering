@@ -2,59 +2,70 @@
 
 Upgrading from an earlier major version, and replacing names deprecated along the way. The full list of changes in every release is in the [CHANGELOG](../CHANGELOG.md).
 
-## Preparing for 5.0
+## From 4.x to 5.0
 
-5.0 is being designed now (ROADMAP "5.0"). What it removes is marked `@deprecated` from 4.5.0 and keeps working, unchanged, through 4.x; there are no warnings at run time. Editors strike through each deprecated call, name and field. Moving each one now makes the upgrade a version bump.
+5.0 removes what 4.4 and 4.5 deprecated, and makes `Palette` and `Clustering` classes. Palettes, clusterings, swatches and mapped images are the same as 4.5's for every call that still works, and clusterings stored by 3.x and 4.x read unchanged. If you moved off every name your editor struck through in 4.5, the first table is done. Then go through the second list, which no type could mark. `^4` ranges in `package.json` keep 4.x until you change them.
 
-**What the editor marks, and what to use instead.** Calls are marked when they pass something 5.0 won't take (an overload is deprecated, not the function), so a call that passes an options object held in a variable isn't marked even if the object holds `width` or `colorSpace`; an image typed as the union `ImageLike`, or as `RawImage` (whose `width` is optional), is marked, since 5.0 needs the size: type the image with its size (a wrapper can take `ImageData | (RawImage & { width: number; height: number })`).
+**What 4.5 deprecated, and what to use instead.** Each of these is now an error, or no longer exists:
 
-| Deprecated | Use instead |
+| Removed | Use instead |
 |---|---|
-| A bare `Uint8Array` as an image | `{ data, format: 'rgba', width, height }` |
+| A bare `Uint8Array` as an image | `{ data, format: 'rgba', width, height }`. It is an `invalid-argument` error on `'image'`. |
 | An image object without `width` and `height` | the same object with both |
-| The `width` option | `width` on the image object |
-| `colorSpace` with a palette (`quantize(image, palette, { colorSpace })`, the same in `quantizeToIndices`, `clustering.quantize*`, the handles) | give the palette its space: `new Palette(bytes, 'oklab')`. With a count, `colorSpace` stays: it is the space the image is clustered in. |
-| `buildSwatches(image, k, options)` | `(await buildClustering(image, options)).getSwatches(k)`, the same swatches. On the worker entry, keep `buildSwatches` until 5.0 if you load only the worker entry: in 4.x the cut needs the main entry on the calling thread. |
-| `clustering.quantize(image, k, options)` | `quantize(image, await clustering.getPalette(k), options)`, the same output |
-| `clustering.quantizeToIndices(image, k, options)` | `quantizeToIndicesFrom` below, the same output; or cut `k - 1` and pass `transparent`, as 5.0 will (one colour fewer on opaque images) |
-| `result.palette` of `quantizeToIndices` | `result.entries`, the same bytes. In 5.0 `palette` means the colours without the transparent entry, so an encoder still reading `palette` would lose that entry without an error. Code that rebuilds a result (`{ ...result, palette: ranked }`) sets `entries` too, or the two disagree. |
-| `result.colors` | nothing yet: it is renamed `palette` in 5.0. Move `palette` to `entries` first, then this. |
-| `worker.cluster`, `worker.load`, `ClusteringHandle`, `LoadedClusteringHandle` | nothing yet: 4.x has no way to cut in a worker without a handle, so keep them there. 5.0's worker calls take the image and a palette. The nearest without a handle is `worker.buildClustering(image)`, cut on the calling thread with `clustering.getPalette(k)` (main entry needed), then `worker.quantize(image, palette)`, which sends the image each time. |
-| `clustering.chooseFrom(palette, k)` | nothing yet: `chooseFrom(clustering, palette, k)` in 5.0 |
+| The `width` option | `width` on the image object. It is an unknown option now (`'options.width'`). |
+| `colorSpace` with a palette (`quantize(image, palette, { colorSpace })`, the same in `quantizeToIndices`) | give the palette its space: `new Palette(bytes, 'oklab')`. With a count, `colorSpace` stays: it is the space the image is clustered in. It is an error on `'options.colorSpace'` even when it names the palette's own space. |
+| `buildSwatches(image, k, options)` | `(await buildClustering(image, options)).getSwatches(k)`, on either entry |
+| `quantizeWithPalette`, `quantizeToIndicesWithPalette` | `quantize(image, palette)` and `quantizeToIndices(image, palette)` |
+| `clustering.quantize(image, k, options)` | `quantize(image, clustering.getPalette(k), options)`, the same output |
+| `clustering.quantizeToIndices(image, k, options)` | `quantizeToIndicesFrom` below, the same output; or cut `k - 1` and pass `transparent` (one colour fewer on opaque images) |
+| `clustering.chooseFrom(palette, k, options)` | `chooseFrom(clustering, palette, k, options)`, on either entry. Its result's `palette` is in the given palette's space (4.x tagged it `'rgb'`). |
+| `result.colors` of `quantizeToIndices` | `result.palette` |
+| `worker.cluster`, `worker.load`, their handles, and the `invalid-handle` code | `worker.buildClustering(image)`, cut on the calling thread (`clustering.getPalette(k)`), then `worker.quantize(image, palette)`. A clustering from a worker cuts without the main entry. |
 | `new Palette(length)`, `new Palette()` | `new Palette(bytes)`; `new Palette(new Uint8Array(3 * n))` for zeros |
 | `new Clustering(array)` from a plain array or `Uint8ClampedArray`, `new Clustering(buffer, offset, length)` | `new Clustering(new Uint8Array(...))` |
-| The types `MappingIndexOptions` and `CancelOptions` | `MappingOptions & IndexOptions` (what it names) for the first; `ProgressOptions` for the second |
+| The types `MappingIndexOptions`, `CancelOptions`, `ClusteringHandle` and `LoadedClusteringHandle` | `PaletteIndexOptions` (or `MappingOptions & IndexOptions`) for the first; `ProgressOptions` for the second; a `Clustering` for the handles |
 
-`clustering.quantizeToIndices(image, k)` counts the transparent entry in `k` only when the image has a pixel below the cutoff, which takes a look at the pixels. This function does the same and gives the same result. Pass `transparent` in the options when you know the cutoff: it then skips reading the clustering's error curve (about 24 ms for a clustering of a million colours):
+4.x's `clustering.quantizeToIndices(image, k)` counted the transparent entry in `k` only when the image had a pixel below the cutoff, which takes a look at the pixels. This function does the same and gives the same result. Pass `transparent` in the options when you know the cutoff, and it skips reading the clustering's error curve:
 
 ```js
 import { quantizeToIndices } from 'agglomerative-clustering';
 
-// What clustering.quantizeToIndices(image, k, options) gives. The cutoff is the clustering's unless options name one
-// (a 2.x clustering records none: pass transparent yourself).
+// What 4.x's clustering.quantizeToIndices(image, k, options) gave. The cutoff is the clustering's unless options name
+// one (a 2.x clustering records none: pass transparent yourself).
 async function quantizeToIndicesFrom(clustering, image, k, options = {}) {
-    const format = image.format ?? 'rgba';                // ImageData and bare arrays are RGBA
-    const data = image.data ?? image;                     // a bare array is its own pixels
+    const format = image.format ?? 'rgba';                // ImageData is RGBA
     const hasAlpha = format === 'rgba' || format === 'bgra';
-    const cutoff = options.transparent ?? (await clustering.getClusteringInfo()).transparent;
+    const cutoff = options.transparent ?? clustering.getClusteringInfo().transparent;
     const level = cutoff === true ? 128 : cutoff || 0;
     let below = false;
-    for (let i = 3; hasAlpha && level && !below && i < data.length; i += 4) {below = data[i] < level;}
-    const palette = await clustering.getPalette(below ? Math.max(1, k - 1) : k);
+    for (let i = 3; hasAlpha && level && !below && i < image.data.length; i += 4) {below = image.data[i] < level;}
+    const palette = clustering.getPalette(below ? Math.max(1, k - 1) : k);
     return quantizeToIndices(image, palette, hasAlpha ? { ...options, transparent: cutoff } : options);
 }
 ```
 
-**What the types can't mark.** These change in 5.0 with no name to strike through:
+**Errors from removed names.** In JavaScript without types, a removed name fails where it is called, with no `code`: `buildSwatches is not a function` or `quantizeWithPalette is not a function` (a named ES import of either fails earlier, when the module loads), `clustering.quantize is not a function`, `clustering.quantizeToIndices is not a function`, `clustering.chooseFrom is not a function`, `worker.cluster is not a function` and `worker.load is not a function`. Each is in the table above. Search your code for `.entries` passed to `quantize` too: see the first item below.
 
-- `Palette` and `Clustering` become classes with a `.bytes` field instead of `Uint8Array`s: code that writes one to a file, indexes it or passes it to an encoder will read `.bytes`.
-- The cuts (`getPalette`, `getSwatches`, `getClusteringInfo`) become synchronous: `await clustering.getPalette(k)` keeps working; `.then` on it doesn't.
-- The error code `'invalid-handle'` goes with the handles: a `switch` over error codes drops that branch.
-- Every `init()` call settles when the module is ready, whichever call started the load.
-- An `IndexedImage` always has `width` and `height`, since every image does.
-- On a page's main thread, calls run in slices by default, so they don't block the page, and sliced calls run one at a time in call order.
+**What no type could mark.** These change with no name to strike through. The first two give wrong output without an error:
+
+- **`result.entries` used as a palette.** In 4.5 `entries` was a `Palette`; in 5.0 it is a plain `Uint8Array`, the transparent entry included. Mapping with it (`quantize(next, result.entries)`) now matches in RGB even for an OKLab result, and turns the transparent entry into an ordinary black colour. Map with `result.palette`, and give `entries` only to an encoder.
+- **Loops over a palette or clustering.** `for (const v of palette)`, `[...palette]` and `Array.from(palette)` throw a `TypeError` that names `.bytes`, and `palette.length` is `undefined`, so a `for (let i = 0; i < palette.length; i++)` loop runs no times. Read `palette.bytes` once and loop over it; `palette.size` is the number of colours.
+- **Indexing, writing and encoding.** A palette or clustering is no longer a `Uint8Array`: `palette[0]` is `undefined`, and `fs.writeFile(path, clustering)` or an encoder given `palette` fails. Use `.bytes`.
+- **`bytes` is a copy, made on each read.** `palette.bytes[0] = 255` changes nothing, and reading `clustering.bytes` in a loop copies it each time (about 4 ms for a 21 MB clustering): read it once.
+- **`JSON.stringify`** of a palette writes `{ bytes: [numbers], colorSpace }`, and of a clustering `{ formatVersion, colorSpace, maxColors, bytes }` with the bytes in base64. 4.x wrote objects keyed `"0"`, `"1"`, …. The constructors take the new forms back; the old ones are not read.
+- **A structured clone is not a value.** A `Palette` or `Clustering` sent through `postMessage` or stored in IndexedDB comes back as a plain object with the fields: rebuild it with `new Palette(received)` or `new Clustering(received)`. Passed as it is, it is an `invalid-argument` error that says so. (The worker entry rebuilds the values it returns for you, as before.)
+- **The cuts are synchronous.** `clustering.getPalette(k)`, `getSwatches(k)` and `getClusteringInfo()` return their result, and throw. `await clustering.getPalette(k)` keeps working; `.then` and `.catch` on it don't, and a `try` around an `await` still catches.
+- **Methods no longer reject with `wasm-load-failed`.** The cuts run in JavaScript, with either entry and before `init`, so a check for that case can go.
+- **`toEqual` on palettes.** `expect(palette).toEqual(new Uint8Array([…]))` fails, and comparing two palettes throws (the test runner calls the iterator). Compare `expect(palette.bytes).toEqual(new Uint8Array([…]))`, or `expect(palette.toJSON()).toEqual({ bytes: […], colorSpace: 'rgb' })`.
+- **`init` on the worker entry rejects again** when the worker can't start or its module can't load, and settles when the module is ready. `init()` without `await` stays safe (its promise is marked handled); `await init()` is now a health check.
+- **Every `init()` call settles when the module is ready**, whichever call started the load.
+- **An `IndexedImage` always has `width` and `height`**, since every image does.
+- **A misspelt image key** is reported before the missing size: `{ data, format, widht, height }` gets "Did you mean 'width'?".
+- **A 4.x palette** handed to 5.0 (by a dependency still on 4.x) is read with its colour space, as a bridge; it is not a `Palette` (`instanceof` is false), and a 4.x clustering is bytes, which `new Clustering(bytes)` takes.
 
 ## From 3.x to 4.0
+
+Going from 3.x straight to 5.0, read this section for the renames, then [From 4.x to 5.0](#from-4x-to-50): `worker.load`, the handles, `buildSwatches`, `…WithPalette` and the `quantize` and `quantizeToIndices` methods named below are gone in 5.0.
 
 4.0 was built in two parts, and both are in: premultiplied input, an image object that rejects keys it doesn't know, and result types that keep the input's (part 1); the removal of the deprecated names, and errors where 3.x warned or ignored a mistake (part 2). The removed names are in [Removed names](#removed-names-34-and-38-deprecations) below. Output for every input that still works is unchanged: palettes, weights and mapped images are the same as 3.8's. What can affect any code, whatever it passes: a bare `Uint8Array` that looks like RGB or grey, `transparent` on a format with no alpha, the removed names, a worker script from another version, and Node 22.12+. The type items (a reused variable, `interface X extends RawImage`, the `data` type) and the unknown-key and `premultiplied` items are costs for code that passes `{ data, format }` objects.
 

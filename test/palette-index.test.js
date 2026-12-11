@@ -1,7 +1,7 @@
 // Mapping to a palette you supply: every size uses an index that gives exactly the brute-force nearest entry (ties to the
 // smaller packed RGB value, then for a repeated colour the first entry), so indices line up with the palette's order.
 import { describe, it, expect } from 'vitest';
-import { quantizeToIndicesWithPalette } from '../dist/index.mjs';
+import { quantizeToIndices } from '../dist/index.mjs';
 
 let seed = 12345;
 const random = () => (seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32;
@@ -27,7 +27,7 @@ describe('mapping to palettes of every size', () => {
         const image = bytes(3 * pixels);
         // Also every repeated colour itself, which ties exactly.
         for (let i = 0; i < 6 && i < size; i++) {image.set(palette.subarray(3 * i, 3 * i + 3), 3 * i);}
-        const { indices } = await quantizeToIndicesWithPalette({ data: image, format: 'rgb' }, palette);
+        const { indices } = await quantizeToIndices({ data: image, format: 'rgb', width: pixels, height: 1 }, palette);
         let wrong = 0;
         for (let p = 0; p < pixels; p++) {
             if (indices[p] !== bruteForce(palette, image[3 * p], image[3 * p + 1], image[3 * p + 2])) {wrong++;}
@@ -46,7 +46,7 @@ describe('mapping to palettes of every size', () => {
         palette.set([10, 10, 250], 3 * (size - 1));
         const image = bytes(4 * 50000);
         const started = performance.now();
-        const { indices, palette: entries } = await quantizeToIndicesWithPalette(image, palette);
+        const { indices, entries } = await quantizeToIndices({ data: image, format: 'rgba', width: 50000, height: 1 }, palette);
         expect(performance.now() - started).toBeLessThan(5000);
         for (const index of new Set(indices)) {expect([0, 1000, size - 1]).toContain(index);}
         for (let p = 0; p < 200; p++) {
