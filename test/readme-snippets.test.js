@@ -24,8 +24,8 @@ const checks = {
         expect(frames).toHaveLength(4);
         frames.forEach((f, i) => {
             expect(f.indices).toHaveLength(pixels);
-            expect(f.palette.length / 3).toBeLessThanOrEqual([4, 8, 16, 32][i]);
-            expect(Math.max(...f.indices)).toBeLessThan(f.palette.length / 3);
+            expect(f.palette.size).toBeLessThanOrEqual([4, 8, 16, 32][i]);
+            expect(Math.max(...f.indices)).toBeLessThan(f.entries.length / 3);
         });
     },
     eink: ({ indices }) => {
@@ -51,7 +51,7 @@ const checks = {
     },
     animation: ({ frame }) => {
         expect(frame.indices).toHaveLength(pixels);
-        expect(Math.max(...frame.indices)).toBeLessThan(frame.palette.length / 3);
+        expect(Math.max(...frame.indices)).toBeLessThan(frame.entries.length / 3);
     },
 };
 

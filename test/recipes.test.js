@@ -7,7 +7,7 @@ import * as library from '../dist/index.mjs';
 import * as gifenc from 'gifenc';
 import { GifReader } from 'omggif';
 import { encode as encodePng, decode as decodePng } from 'fast-png';
-import { Palette, quantize, buildSwatches, buildClustering, quantizeToIndices, buildPalette } from '../dist/index.mjs';
+import { Palette, quantize, buildClustering, quantizeToIndices, buildPalette, chooseFrom } from '../dist/index.mjs';
 import { timeLimit } from './timeout.js';
 import { createWorker } from '../dist/worker.mjs';
 
@@ -31,7 +31,12 @@ for (let y = 0; y < height; y++) {
 }
 const image = { data, format: 'rgba', width, height };
 
-const toColors = (palette) => Array.from({ length: palette.length / 3 }, (_, i) => [palette[3 * i], palette[3 * i + 1], palette[3 * i + 2]]);
+// Flat RGB (a Palette's bytes, or entries) as [[r, g, b], …].
+const toColors = (palette) => {
+    const bytes = palette instanceof Palette ? palette.bytes : palette;
+    return Array.from({ length: bytes.length / 3 }, (_, i) => [bytes[3 * i], bytes[3 * i + 1], bytes[3 * i + 2]]);
+};
+const swatchesOf = async (picture, k, options) => (await buildClustering(picture, options)).getSwatches(k);
 
 describe('recipes in the guides', () => {
 
@@ -57,10 +62,10 @@ describe('recipes in the guides', () => {
     // The guides' "Converting the output" helper, and the indexed ranking. Their text is checked against the guides'
     // below, so the two can't drift apart.
     const toHex = (r, g, b) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
-    // The transparent entry, if there is one, stays last, so `transparentIndex` and `colors` keep their meaning.
+    // The transparent entry, if there is one, stays last, so `transparentIndex` and `palette` keep their meaning.
     function rankIndices(result) {
-      const { entries, colors, indices } = result;
-      const n = colors.length / 3;                                                       // the colour entries
+      const { entries, palette, indices } = result;
+      const n = palette.size;                                                            // the colour entries
       const used = new Uint32Array(entries.length / 3);
       for (let p = 0; p < indices.length; p++) {used[indices[p]]++;}
       const byUse = Array.from({ length: n }, (_, i) => i).sort((a, b) => used[b] - used[a]);   // old index of the 1st, 2nd, …
@@ -72,11 +77,8 @@ describe('recipes in the guides', () => {
       });
       const rankedIndices = indices.slice();                                             // same typed-array type as `indices`
       for (let p = 0; p < indices.length; p++) {rankedIndices[p] = rank[indices[p]];}
-      // The rest of the result (indexBits, transparentIndex, width, height) carries over. `palette` is `entries` under the
-      // name 4.x also gives it, so it is replaced too.
-      const rankedEntries = new Palette(ranked, entries.colorSpace);
-      return { ...result, entries: rankedEntries, palette: rankedEntries, colors: new Palette(ranked.subarray(0, 3 * n), entries.colorSpace),
-        indices: rankedIndices };
+      // The rest of the result (indexBits, transparentIndex, width, height) carries over.
+      return { ...result, entries: ranked, palette: new Palette(ranked.subarray(0, 3 * n), palette.colorSpace), indices: rankedIndices };
     }
 
     it('the swatch-ranking block runs as written and ranks the image it is given', async () => {
@@ -138,11 +140,13 @@ export { rankPalette };
 
     it('palette conversions', async () => {
         const clustering = await buildClustering(image);
-        const { palette, shares } = await clustering.getSwatches(3);
-        const colors = toColors(palette);
-        const css = (i) => `rgb(${palette[3 * i]} ${palette[3 * i + 1]} ${palette[3 * i + 2]})`;
-        const hexString = (i) => toHex(...palette.subarray(3 * i, 3 * i + 3));
-        const hexNumber = (i) => (palette[3 * i] << 16) | (palette[3 * i + 1] << 8) | palette[3 * i + 2];
+        const { palette, shares } = clustering.getSwatches(3);
+        // As in the guides.
+        const bytes = palette.bytes;
+        const colors = Array.from({ length: palette.size }, (_, i) => [bytes[3 * i], bytes[3 * i + 1], bytes[3 * i + 2]]);
+        const css = (i) => `rgb(${bytes[3 * i]} ${bytes[3 * i + 1]} ${bytes[3 * i + 2]})`;
+        const hexString = (i) => toHex(...bytes.subarray(3 * i, 3 * i + 3));
+        const hexNumber = (i) => (bytes[3 * i] << 16) | (bytes[3 * i + 1] << 8) | bytes[3 * i + 2];
         expect(colors).toEqual([[220, 50, 40], [40, 110, 220], [60, 200, 90]]);
         expect(css(0)).toBe('rgb(220 50 40)');
         expect(hexString(0)).toBe('#dc3228');
@@ -162,22 +166,22 @@ export { rankPalette };
 
     it('ranks swatches heaviest first, as objects, and a dominant colour', async () => {
         const clustering = await buildClustering(split);
-        const swatches = await clustering.getSwatches(3);
+        const swatches = clustering.getSwatches(3);
         expect(Array.from(swatches.weights)).toEqual([30, 40, 30]);              // split order: not heaviest first
         const ranked = rankSwatches(swatches);
         expect(ranked).toEqual([
             { color: [255, 0, 0], hex: '#ff0000', share: 0.4 },
             // Equal shares keep split order.
-            { color: toColors(swatches.palette)[0], hex: toHex(...swatches.palette.subarray(0, 3)), share: 0.3 },
-            { color: toColors(swatches.palette)[2], hex: toHex(...swatches.palette.subarray(6, 9)), share: 0.3 },
+            { color: toColors(swatches.palette)[0], hex: toHex(...swatches.palette.bytes.subarray(0, 3)), share: 0.3 },
+            { color: toColors(swatches.palette)[2], hex: toHex(...swatches.palette.bytes.subarray(6, 9)), share: 0.3 },
         ]);
-        expect(rankSwatches(await buildSwatches(split, 5))[0].hex).toBe('#ff0000');
-        expect(rankSwatches(await buildSwatches({ data: new Uint8Array(0), format: 'rgba' }, 5))).toEqual([]);
+        expect(rankSwatches(await swatchesOf(split, 5))[0].hex).toBe('#ff0000');
+        expect(rankSwatches(await swatchesOf({ data: new Uint8Array(0), format: 'rgba', width: 0, height: 0 }, 5))).toEqual([]);
     });
 
     it('a ranked palette keeps its colour space', async () => {
         const clustering = await buildClustering(image, { colorSpace: 'oklab' });
-        const swatches = await clustering.getSwatches(3);
+        const swatches = clustering.getSwatches(3);
         const ranked = rankPalette(swatches);
         expect(ranked).toBeInstanceOf(Palette);
         expect(ranked.colorSpace).toBe('oklab');
@@ -187,46 +191,44 @@ export { rankPalette };
     it('heaviest first for an indexed image: by cluster weight, by mapping to the ranked palette', async () => {
         for (const [source, k, options] of [[split, 3, {}], [image, 11, { transparent: true }], [image, 11, { transparent: true, dither: true }]]) {
             const clustering = await buildClustering(source, { transparent: true });
-            const result = await quantizeToIndices(source, rankPalette(await clustering.getSwatches(k)), options);
-            const plain = await clustering.quantizeToIndices(source, options.transparent ? k + 1 : k, options);
+            const result = await quantizeToIndices(source, rankPalette(clustering.getSwatches(k)), options);
+            const plain = await quantizeToIndices(source, clustering.getPalette(k), options);
             // The same picture as the unranked call: every pixel has the same colour (or is transparent in both).
             expect(result.transparentIndex === null).toBe(plain.transparentIndex === null);
             for (let p = 0; p < result.indices.length; p++) {
                 const a = result.indices[p], b = plain.indices[p];
                 expect(a === result.transparentIndex).toBe(b === plain.transparentIndex);
-                if (a !== result.transparentIndex) {expect(toColors(result.palette)[a]).toEqual(toColors(plain.palette)[b]);}
+                if (a !== result.transparentIndex) {expect(toColors(result.entries)[a]).toEqual(toColors(plain.entries)[b]);}
             }
             // The transparent entry comes after the palette: k colours and one more.
-            if (result.transparentIndex !== null) {expect(result.transparentIndex).toBe(result.colors.length / 3);}
-            expect(result.colors.length / 3).toBeLessThanOrEqual(k);
+            if (result.transparentIndex !== null) {expect(result.transparentIndex).toBe(result.palette.size);}
+            expect(result.palette.size).toBeLessThanOrEqual(k);
         }
         // On the split image, red (the heaviest) is now entry 0.
         const clustering = await buildClustering(split);
-        const { palette } = await quantizeToIndices(split, rankPalette(await clustering.getSwatches(3)));
-        expect(Array.from(palette.subarray(0, 3))).toEqual([255, 0, 0]);
+        const { entries } = await quantizeToIndices(split, rankPalette(clustering.getSwatches(3)));
+        expect(Array.from(entries.subarray(0, 3))).toEqual([255, 0, 0]);
     });
 
     it('heaviest first for an indexed image: by pixels mapped, with its transparent entry', async () => {
         for (const [source, options] of [[split, {}], [image, { transparent: true }], [image, { transparent: true, colorSpace: 'oklab', dither: true }]]) {
             const result = await quantizeToIndices(source, source === split ? 3 : 12, options);
             const ranked = rankIndices(result);
-            const { palette, colors, indices, transparentIndex } = ranked;
-            expect(ranked.entries, 'entries are ranked with palette').toBe(palette);
-            const before = toColors(result.palette), after = toColors(palette);
+            const { entries, palette, indices, transparentIndex } = ranked;
+            const before = toColors(result.entries), after = toColors(entries);
 
             // Same picture: every pixel still has the same colour.
             for (let p = 0; p < indices.length; p++) {expect(after[indices[p]]).toEqual(before[result.indices[p]]);}
             // Heaviest first: usage never increases along the colour entries.
-            const n = colors.length / 3;
+            const n = palette.size;
             const use = new Uint32Array(after.length);
             for (const index of indices) {use[index]++;}
             for (let i = 1; i < n; i++) {expect(use[i]).toBeLessThanOrEqual(use[i - 1]);}
-            // The transparent entry stays where it was, last, and `colors` is still the palette without it.
+            // The transparent entry stays where it was, last, and `palette` is still the entries without it.
             expect(transparentIndex).toBe(result.transparentIndex);
             if (transparentIndex !== null) {expect(transparentIndex).toBe(n);}
-            expect(Array.from(colors)).toEqual(Array.from(palette.subarray(0, 3 * n)));
+            expect(Array.from(palette.bytes)).toEqual(Array.from(entries.subarray(0, 3 * n)));
             expect(palette.colorSpace).toBe(result.palette.colorSpace);
-            expect(colors.colorSpace).toBe(result.palette.colorSpace);
             expect(indices.constructor).toBe(result.indices.constructor);
             expect([ranked.indexBits, ranked.width, ranked.height]).toEqual([result.indexBits, result.width, result.height]);
         }
@@ -234,12 +236,12 @@ export { rankPalette };
         const indexed = await quantizeToIndices(split, 3);
         const counts = [0, 0, 0]; for (const index of indexed.indices) {counts[index]++;}
         expect(counts[0]).toBeLessThan(Math.max(...counts));
-        expect(Array.from(rankIndices(indexed).palette.subarray(0, 3))).toEqual([255, 0, 0]);
+        expect(Array.from(rankIndices(indexed).entries.subarray(0, 3))).toEqual([255, 0, 0]);
     });
 
     it('a GIF with a transparent background', async () => {
-        const { palette, indices, transparentIndex } = await quantizeToIndices(image, 256, { transparent: true });
-        const colors = toColors(palette);
+        const { entries, indices, transparentIndex } = await quantizeToIndices(image, 256, { transparent: true });
+        const colors = toColors(entries);
         const gif = GIFEncoder();
         gif.writeFrame(indices, image.width, image.height, { palette: colors, transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 });
         gif.finish();
@@ -321,13 +323,16 @@ export { rankPalette };
         const pixels = new Uint8Array(sample.reduce((n, frame) => n + frame.data.length, 0));
         let offset = 0;
         for (const frame of sample) {pixels.set(frame.data, offset); offset += frame.data.length;}
-        const clustering = await buildClustering({ data: pixels, format: 'rgba' }, { precision: 6, transparent: true });
+        // As in the guides: the joined pixels as one column, one cut, every frame mapped with it.
+        const clustering = await buildClustering({ data: pixels, format: 'rgba', width: 1, height: pixels.length / 4 }, { precision: 6, transparent: true });
+        const shared = clustering.getPalette(255);
         const gif = GIFEncoder();
         for (const frame of frames) {
-            const { palette, indices, transparentIndex } = await clustering.quantizeToIndices(frame, 256, { dither: 0.5 });
-            expect(palette.length / 3).toBeLessThanOrEqual(256);
+            const { entries, indices, transparentIndex } = await quantizeToIndices(frame, shared, { transparent: true, dither: 'ordered' });
+            expect(entries.length / 3).toBeLessThanOrEqual(256);
             expect(indices).toBeInstanceOf(Uint8Array);
-            gif.writeFrame(indices, w, h, { palette: toColors(palette), transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 });
+            if (transparentIndex !== null) {expect(transparentIndex).toBe(shared.size);}
+            gif.writeFrame(indices, w, h, { palette: toColors(entries), transparent: transparentIndex !== null, transparentIndex: transparentIndex ?? 0 });
         }
         gif.finish();
         const reader = new GifReader(Buffer.from(gif.bytes()));
@@ -338,7 +343,7 @@ export { rankPalette };
         expect(decoded[(20 * w + 20) * 4 + 3]).toBe(255);
     });
 
-    // "Fixed palettes": choosing N colours from a fixed set is clustering.chooseFrom (tested against the 3.7.2 recipe in
+    // "Fixed palettes": choosing N colours from a fixed set is chooseFrom (tested against the 3.7.2 recipe in
     // test/choose-from.test.js, which covers the choice itself: exact k, scoring spaces, fewer colours than k, empty
     // images, errors). Here: the guides' countThreads, as written there, and chooseFrom with the legend.
 
@@ -377,22 +382,22 @@ export { rankPalette };
         const threads = new Uint8Array(120 * 3).map(() => (seed = (seed * 16807) % 2147483647) % 256);
         const pick = (chosen) => new Uint8Array(chosen.flatMap((i) => [threads[3 * i], threads[3 * i + 1], threads[3 * i + 2]]));
         const error = async (palette) => {
-            const mapped = (await quantize(photo, palette));
+            const mapped = (await quantize({ data: photo, format: 'rgba', width: w, height: h }, palette)).data;
             let sum = 0;
             for (let i = 0; i < photo.length; i++) {if (i % 4 !== 3) {sum += (photo[i] - mapped[i]) ** 2;}}
             return sum;
         };
-        const { indices } = await quantizeToIndices(photo, threads);
+        const { indices } = await quantizeToIndices({ data: photo, format: 'rgba', width: w, height: h }, threads);
         const used = new Uint32Array(120);
         for (const index of indices) {used[index]++;}
-        const clustering = await buildClustering({ data: photo, format: 'rgba', width: w });
+        const clustering = await buildClustering({ data: photo, format: 'rgba', width: w, height: h });
         for (const n of [4, 8, 12]) {
-            const choice = await clustering.chooseFrom(threads, n);
+            const choice = await chooseFrom(clustering, threads, n);
             expect(choice.indices).toHaveLength(n);
             expect(new Set(choice.indices).size).toBe(n);
             const top = Array.from(used.keys()).sort((a, b) => used[b] - used[a]).slice(0, n);
             expect(await error(pick(choice.indices))).toBeLessThan(await error(pick(top)));
-            expect(Array.from(choice.palette)).toEqual(Array.from(pick(choice.indices)));
+            expect(Array.from(choice.palette.bytes)).toEqual(Array.from(pick(choice.indices)));
         }
     });
 
@@ -401,34 +406,33 @@ export { rankPalette };
         const data = new Uint8Array(100 * 4);
         for (let p = 0; p < 100; p++) {data.set(p < 10 ? [200, 40, 40, 255] : p < 40 ? [40, 160, 60, 255] : p < 90 ? [30, 40, 150, 255] : [0, 0, 0, 0], 4 * p);}
         const threads = new Uint8Array([0, 0, 0, 255, 255, 255, 202, 42, 38, 128, 128, 128, 28, 42, 152, 38, 158, 62, 250, 250, 0]);
-        const image = { data, format: 'rgba', width: 10 };
+        const image = { data, format: 'rgba', width: 10, height: 10 };
         const clustering = await buildClustering(image);
         for (const options of [undefined, { colorSpace: 'oklab' }]) {
-            const choice = await clustering.chooseFrom(threads, 3, options);
+            const choice = await chooseFrom(clustering, threads, 3, options);
             expect(choice.indices).toEqual([2, 4, 5]);
             expect(await countThreads(image, choice, { transparent: true })).toEqual([{ thread: 4, count: 50 }, { thread: 5, count: 30 }, { thread: 2, count: 10 }]);
         }
         // Without `transparent`, the transparent pixels (stored black) go to their nearest thread; and a thread no pixel
         // is nearest to (white, here) is left out.
-        const wide = await clustering.chooseFrom(threads, 5);
+        const wide = await chooseFrom(clustering, threads, 5);
         expect(wide.indices).toEqual([0, 1, 2, 4, 5]);
         expect(await countThreads(image, wide)).toEqual([{ thread: 4, count: 50 }, { thread: 5, count: 30 }, { thread: 0, count: 10 }, { thread: 2, count: 10 }]);   // ties keep the ascending order
     });
 
-    it('the guides\' chooseFrom call gives the same choice through a loaded worker handle', async () => {
+    it('the guides\' chooseFrom call gives the same choice in a worker', async () => {
         const worker = await import('../dist/worker.mjs');
         const data = new Uint8Array(40 * 30 * 4).map((_, i) => (i % 4 === 3 ? 255 : (i * 37) % 251));
         const threads = new Uint8Array(3 * 60).map((_, i) => (i * 97) % 256);
-        const clustering = await buildClustering({ data, format: 'rgba', width: 40 });
+        const clustering = await buildClustering({ data, format: 'rgba', width: 40, height: 30 });
         const pool = worker.createWorker();
-        const loaded = await pool.load(clustering);
         try {
-            const here = await clustering.chooseFrom(threads, 6);
-            const there = await loaded.chooseFrom(threads, 6);
+            const here = await chooseFrom(clustering, threads, 6);
+            const there = await pool.chooseFrom(clustering, threads, 6);
             expect(there.indices).toEqual(here.indices);
-            expect(Array.from(there.palette)).toEqual(Array.from(here.palette));
-            expect(Array.from((await loaded.chooseFrom(threads, 6, { colorSpace: 'oklab' })).indices)).toEqual((await clustering.chooseFrom(threads, 6, { colorSpace: 'oklab' })).indices);
-        } finally {await loaded.release(); await pool.terminate();}
+            expect(there.palette.toJSON()).toEqual(here.palette.toJSON());
+            expect((await pool.chooseFrom(clustering, threads, 6, { colorSpace: 'oklab' })).indices).toEqual((await chooseFrom(clustering, threads, 6, { colorSpace: 'oklab' })).indices);
+        } finally {await pool.terminate();}
     });
 
     // "Live video and camera frames": following the previous palette (the guides' function, as written there).
@@ -448,7 +452,7 @@ export { rankPalette };
             }
             return smoothed;
         };
-        const first = await buildPalette(image, 3);
+        const first = (await buildPalette(image, 3)).bytes;
         expect(follow(null, first)).toEqual(Array.from(first));
         // The same colours in another order: each keeps its slot, and doesn't move.
         const swapped = new Uint8Array([...first.slice(3, 6), ...first.slice(0, 3), ...first.slice(6, 9)]);
@@ -465,7 +469,7 @@ export { rankPalette };
     // their text; the promise it rests on is that a pixel's ordered colour depends only on its colour and its position in
     // the 8×8 pattern, anchored at the image's top-left pixel.
     // Maps `frames` (all the same size, { data, format: 'rgba', width, height }) with `palette`, `batch` frames per call.
-    // Returns { palette, indices, transparentIndex } for each frame. A batch's indices share one buffer: .slice() one
+    // Returns { entries, indices, transparentIndex } for each frame. A batch's indices share one buffer: .slice() one
 // before transferring it.
     async function mapFramesInBatches(frames, palette, batch = 12) {
         const { width, height } = frames[0];
@@ -543,12 +547,12 @@ export { rankPalette };
             const palette = await buildPalette(makeFrames(1)[0], 8);
             const expected = await Promise.all(frames.map((frame) => one(frame, palette)));
             expect(expected[0].transparentIndex).toBe(null);
-            expect(expected[1].transparentIndex).toBe(palette.length / 3);
+            expect(expected[1].transparentIndex).toBe(palette.size);
             const got = await mapFramesInBatches(frames, palette, 3);
             got.forEach((result, f) => {
                 expect(Array.from(result.indices), `frame ${f}`).toEqual(Array.from(expected[f].indices));
-                expect(result.transparentIndex).toBe(palette.length / 3);   // each batch of three has a frame with holes
-                expect(result.entries.length).toBe(palette.length + 3);
+                expect(result.transparentIndex).toBe(palette.size);   // each batch of three has a frame with holes
+                expect(result.entries.length).toBe(3 * palette.size + 3);
             });
         });
 
@@ -569,7 +573,7 @@ export { rankPalette };
             });
             const stacked = { data, format: 'rgba', width: fw, height: frames.length * rows };
             const settings = [
-                { dither: 'ordered', colorSpace: 'oklab' },
+                { dither: 'ordered' },
                 { dither: { method: 'ordered', steps: 2 } },
                 { dither: { method: 'ordered', steps: 32 } },
                 { dither: { method: 'ordered', strength: 0.25 } },
@@ -600,10 +604,11 @@ export { rankPalette };
     // "Dithering to a few inks: mix in light" (docs/api.md). The function is the docs' own, checked against their text.
     // Dithers an RGBA image ({ data, width, height }, or ImageData) to `inks` (flat RGB values, like `eink` above), mixing colours
     // as light. Resolves like quantizeToIndices(image, inks, options): indices[i] is the entry of `inks` for
-    // pixel i. It dithers with Floyd–Steinberg unless `options.dither` says otherwise.
+    // pixel i. It dithers with Floyd–Steinberg unless `options.dither` says otherwise. `inks` is flat RGB bytes; for a
+    // Palette, pass `palette.bytes`.
     async function ditherInLight(image, inks, options = {}) {
         if (image.format !== undefined && image.format !== 'rgba') {throw new TypeError(`Invalid image: ditherInLight takes RGBA data, got format '${image.format}'.`);}
-        if (options.colorSpace !== undefined && options.colorSpace !== 'rgb') {throw new TypeError('Invalid options.colorSpace: ditherInLight matches in linear light; leave colorSpace out.');}
+        if (options.colorSpace !== undefined) {throw new TypeError('Invalid options.colorSpace: ditherInLight matches in linear light; leave colorSpace out.');}
         // sRGB 0-255 to linear light, 0-1
         const linear = Array.from({ length: 256 }, (_, v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
         // Writes a colour (from `source` at `i`) as three bytes: red-green difference, brightness, blue-yellow difference
@@ -624,7 +629,7 @@ export { rankPalette };
         for (let i = 0; i < inks.length; i += 3) {inLight(inks, palette, i);}
         const result = await quantizeToIndices({ data, format: 'rgba', width: image.width, height: image.height }, new Uint8Array(palette), { dither: true, ...options });
         result.entries.set(inks);   // the inks' own colours; with `transparent`, its entry stays after them
-        return result;
+        return { ...result, palette: new Palette(inks) };
     }
 
     describe('mixing in light', () => {
@@ -677,8 +682,9 @@ export { rankPalette };
             for (let i = 3; i < 4 * w * 4; i += 4) {withHole[i] = 0;}   // the first four rows are fully transparent
             const result = await ditherInLight(new ImageData(withHole, w, h), eink, { transparent: true });
             expect(result.transparentIndex).toBe(7);
-            expect(Array.from(result.palette.slice(0, 21))).toEqual(eink);
-            expect(result.palette.length).toBe(8 * 3);
+            expect(Array.from(result.entries.slice(0, 21))).toEqual(eink);
+            expect(result.entries.length).toBe(8 * 3);
+            expect(Array.from(result.palette.bytes)).toEqual(eink);
             expect(Array.from(result.indices.slice(0, 4 * w)).every((j) => j === 7)).toBe(true);
             expect(Array.from(result.indices.slice(4 * w)).every((j) => j < 7)).toBe(true);
             // Options without `dither` still dither: the same indices as asking for it.
@@ -689,16 +695,17 @@ export { rankPalette };
         });
 
         it('rejects RGB data and another colour space rather than misreading them', async () => {
-            await expect(ditherInLight({ data: photo.slice(0, 3 * w), format: 'rgb', width: w }, eink)).rejects.toThrow(/takes RGBA data, got format 'rgb'/);
+            await expect(ditherInLight({ data: photo.slice(0, 3 * w), format: 'rgb', width: w, height: 1 }, eink)).rejects.toThrow(/takes RGBA data, got format 'rgb'/);
             await expect(ditherInLight({ data: photo, width: w, height: h }, eink, { colorSpace: 'oklab' })).rejects.toThrow(/leave colorSpace out/);
-            await expect(ditherInLight({ data: photo, format: 'rgba', width: w, height: h }, eink, { colorSpace: 'rgb' })).resolves.toBeTruthy();
+            await expect(ditherInLight({ data: photo, format: 'rgba', width: w, height: h }, eink, { colorSpace: 'rgb' })).rejects.toThrow(/leave colorSpace out/);
+            await expect(ditherInLight({ data: photo, format: 'rgba', width: w, height: h }, eink)).resolves.toBeTruthy();
         });
     });
 
     describe('choosing a palette size', () => {
         // The smallest palette whose error is at most `rms` (root mean squared, per channel), up to `most` colours.
-        async function sizeForError(clustering, rms, most = 256) {
-          const { mse } = await clustering.getClusteringInfo();
+        function sizeForError(clustering, rms, most = 256) {
+          const { mse } = clustering.getClusteringInfo();
           const k = mse.findIndex((m) => Math.sqrt(m) <= rms) + 1;   // 0 when no size gets that low
           return Math.max(1, Math.min(k || mse.length, most));
         }
@@ -707,10 +714,10 @@ export { rankPalette };
         // compares two RGBA byte arrays, lower is better (a mean ΔE2000 from a colour library, say). `image` is ImageData or
         // { data, format: 'rgba', width, height }.
         async function sizeForScore(clustering, image, score, target, most = 256) {
-          let low = 1, high = Math.min(most, (await clustering.getClusteringInfo()).maxColors);
+          let low = 1, high = Math.min(most, clustering.maxColors);
           while (low < high) {
             const k = (low + high) >> 1;
-            const mapped = await quantize(image, await clustering.getPalette(k));
+            const mapped = await quantize(image, clustering.getPalette(k));
             if (score(image.data, mapped.data) <= target) {high = k;} else {low = k + 1;}
           }
           return low;   // the cap when no smaller size scores well enough
@@ -724,13 +731,13 @@ export { rankPalette };
                 pixels.set(disc ? [230, 60, 40, 255] : [Math.round(x * 4), Math.round(80 + y * 3), 160, 255], 4 * (y * w + x));
             }
         }
-        const gradient = { data: pixels, format: 'rgba', width: w };
+        const gradient = { data: pixels, format: 'rgba', width: w, height: h };
         // Mean squared error per channel between two RGBA arrays: a score that needs no library.
         const rgbError = (a, b) => {let s = 0; for (let i = 0; i < a.length; i++) {if ((i & 3) !== 3) {s += (a[i] - b[i]) ** 2;}} return s / (a.length * 0.75);};
 
         it('sizeForError gives the smallest size under the error, capped, and never 0', async () => {
             const clustering = await buildClustering(gradient);
-            const { mse, maxColors } = await clustering.getClusteringInfo();
+            const { mse, maxColors } = clustering.getClusteringInfo();
             for (const rms of [20, 8, 5, 2]) {
                 const k = await sizeForError(clustering, rms, 10_000);
                 expect(Math.sqrt(mse[k - 1])).toBeLessThanOrEqual(rms);
@@ -740,7 +747,7 @@ export { rankPalette };
             expect(await sizeForError(clustering, 0, 40)).toBe(40);
             // Below precision 8 the error never reaches 0: a setting too low gives the largest size, not 0.
             const grouped = await buildClustering(gradient, { precision: 4 });
-            const info = await grouped.getClusteringInfo();
+            const info = grouped.getClusteringInfo();
             expect(info.mse[info.maxColors - 1]).toBeGreaterThan(0);
             expect(await sizeForError(grouped, 0, 10_000)).toBe(info.maxColors);
         });
@@ -748,7 +755,7 @@ export { rankPalette };
         it('sizeForScore finds the smallest size a linear scan finds, and the cap when none is good enough', async () => {
             const clustering = await buildClustering(gradient);
             const scores = [];
-            for (let k = 1; k <= 64; k++) {scores.push(rgbError(pixels, (await clustering.quantize(gradient, k)).data));}
+            for (let k = 1; k <= 64; k++) {scores.push(rgbError(pixels, (await quantize(gradient, clustering.getPalette(k))).data));}
             for (const target of [scores[2], scores[9], scores[30], (scores[20] + scores[21]) / 2]) {
                 const k = await sizeForScore(clustering, gradient, rgbError, target, 64);
                 expect(k).toBe(scores.findIndex((s) => s <= target) + 1);
@@ -770,7 +777,7 @@ export { rankPalette };
                 return lines.slice(top, end + 1).map((line) => line.trim()).join('\n');
             };
             const [guides, test] = await Promise.all([read('../docs/guides.md'), read('./recipes.test.js')]);
-            for (const start of ['async function sizeForError(', 'async function sizeForScore(']) {
+            for (const start of ['function sizeForError(', 'async function sizeForScore(']) {
                 expect(source(test, start)).toBe(source(guides, start));
             }
         });
@@ -961,7 +968,7 @@ describe('fastPngToImage', () => {
             [roundTrip({ data: greyAlpha, channels: 2 }), { data: expandGrey(true), format: 'rgba' }],
         ];
         for (const [decoded, truth] of cases) {
-            expect(await buildPalette(fastPngToImage(decoded), 6)).toEqual(await buildPalette({ ...truth, width, height }, 6));
+            expect((await buildPalette(fastPngToImage(decoded), 6)).toJSON()).toEqual((await buildPalette({ ...truth, width, height }, 6)).toJSON());
         }
     });
 
@@ -972,7 +979,7 @@ describe('fastPngToImage', () => {
         const image = fastPngToImage(decoded);
         expect(image.format).toBe('rgba');
         expect(Array.from(image.data)).toEqual(Array.from(data));
-        expect(await buildPalette(image, 6)).toEqual(await buildPalette({ data, format: 'rgba', width, height }, 6));
+        expect((await buildPalette(image, 6)).toJSON()).toEqual((await buildPalette({ data, format: 'rgba', width, height }, 6)).toJSON());
     });
 
     it('refuses palette and packed PNGs', () => {
@@ -1012,8 +1019,8 @@ describe('embedding the module gzipped (the esbuild plugin)', () => {
             // The plugin script as the docs have it, plus a check that it clusters; the package's names resolve to dist/.
             await writeFile(join(folder, 'entry.mjs'), `${pluginScript}
 import { buildPalette } from 'agglomerative-clustering';
-const palette = await buildPalette(new Uint8Array(32 * 32 * 4).map((_, i) => (i * 7) & 255), 4);
-console.log(gz.length, palette.length / 3);`);
+const palette = await buildPalette({ data: new Uint8Array(32 * 32 * 4).map((_, i) => (i * 7) & 255), format: 'rgba', width: 32, height: 32 }, 4);
+console.log(gz.length, palette.size);`);
             await build({ entryPoints: [join(folder, 'entry.mjs')], bundle: true, format: 'esm', platform: 'neutral', target: 'es2022',
                 mainFields: ['module', 'main'], external: ['node:*'], plugins: [{ name: 'this-package', setup(b) {
                     b.onResolve({ filter: /^agglomerative-clustering(\/clustering\.wasm)?$/ }, (args) => ({ path: args.path.endsWith('.wasm') ? `${dist}clustering.wasm` : `${dist}index.mjs` }));
@@ -1052,7 +1059,7 @@ describe('the worker script as a data: URL (the esbuild plugin)', () => {
             expect(script).toMatch(/^data:text\/javascript;base64,/);
             const worker = createWorker({ script, wasm: readFileSync(new URL('../dist/clustering.wasm', import.meta.url)) });
             try {
-                expect((await worker.buildPalette(new Uint8Array(64 * 4).map((_, i) => (i * 37) & 255), 4)).length).toBe(12);
+                expect((await worker.buildPalette({ data: new Uint8Array(64 * 4).map((_, i) => (i * 37) & 255), format: 'rgba', width: 8, height: 8 }, 4)).size).toBe(4);
             } finally {
                 await worker.terminate();
             }
@@ -1178,7 +1185,7 @@ describe('straight output from a premultiplied source', () => {
         const worker = createWorker({ transfer: true });
         try {
             const toStraightWorker = async (image, k, sendCopy) => {
-                const { indices, palette } = await worker.quantizeToIndices(sendCopy ? { ...image, data: image.data.slice() } : image, k);
+                const { indices, entries: palette } = await worker.quantizeToIndices(sendCopy ? { ...image, data: image.data.slice() } : image, k);
                 const out = new Uint8ClampedArray(indices.length * 4);
                 for (let i = 0, o = 0; i < indices.length; i++, o += 4) {
                     const s = indices[i] * 3;
@@ -1207,15 +1214,16 @@ describe('straight output from a premultiplied source', () => {
 
 describe('recipes in the migration notes', () => {
 
-    // "Preparing for 5.0" gives quantizeToIndicesFrom in place of clustering.quantizeToIndices (deprecated in 4.5.0): taken
-    // from the page and run as written, it must give the method's result exactly.
+    // "From 4.x to 5.0" gives quantizeToIndicesFrom in place of 4.x's clustering.quantizeToIndices: taken from the page and
+    // run as written. 4.x's method gave what quantizeToIndices(image, k) gives for the image the clustering was made from,
+    // with the same options, so that is what it must give.
     const migrating = readFileSync(new URL('../docs/migrating.md', import.meta.url), 'utf8');
-    const section = migrating.slice(migrating.indexOf('## Preparing for 5.0'), migrating.indexOf('## From 3.x to 4.0'));
+    const section = migrating.slice(migrating.indexOf('## From 4.x to 5.0'), migrating.indexOf('## From 3.x to 4.0'));
     const block = [...section.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]).find((code) => code.includes('function quantizeToIndicesFrom('));
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     const load = () => new AsyncFunction('library', `${block.replace(/^import \{([^}]*)\} from 'agglomerative-clustering';$/gm, 'const {$1} = library;')}\nreturn quantizeToIndicesFrom;`)(library);
 
-    it('gives what clustering.quantizeToIndices gives', async () => {
+    it('gives what 4.x\'s clustering.quantizeToIndices gave: the one-shot call on the image it was made from', async () => {
         const quantizeToIndicesFrom = await load();
         const pixels = width * height;
         const opaque = new Uint8Array(data); for (let i = 3; i < opaque.length; i += 4) {opaque[i] = 255;}
@@ -1227,24 +1235,25 @@ describe('recipes in the migration notes', () => {
             { data: rgb, format: 'rgb', width, height },
             { data: bgra, format: 'bgra', width, height },
             new ImageData(new Uint8ClampedArray(data), width, height),
-            new Uint8Array(data),                                                 // bare: deprecated, still RGBA
         ];
         let compared = 0;
-        for (const clusteringOptions of [{}, { transparent: true }, { transparent: 200 }]) {
-            const clustering = await buildClustering(image, clusteringOptions);
-            for (const picture of images) {
+        for (const picture of images) {
+            for (const clusteringOptions of [{}, { transparent: true }, { transparent: 200 }]) {
+                if (picture.format === 'rgb' && clusteringOptions.transparent) {continue;}   // an error either way
+                const clustering = await buildClustering(picture, clusteringOptions);
                 for (const k of [1, 2, 16, 256]) {
-                    for (const options of [undefined, { dither: true }, { transparent: false }, { transparent: 64, dither: 'ordered' }]) {
-                        const noAlpha = picture.format === 'rgb';
-                        if (noAlpha && options?.transparent) {continue;}             // an error either way
-                        if (ArrayBuffer.isView(picture) && options?.dither) {continue;}   // a bare array has no width to dither with
-                        const expected = await clustering.quantizeToIndices(picture, k, options);
-                        expect(await quantizeToIndicesFrom(clustering, picture, k, options), `${picture.format ?? (ArrayBuffer.isView(picture) ? 'bare' : 'ImageData')} k=${k} ${JSON.stringify(clusteringOptions)} ${JSON.stringify(options)}`).toEqual(expected);
+                    for (const options of [undefined, { dither: true }, { dither: 'ordered' }]) {
+                        const expected = await quantizeToIndices(picture, k, { ...clusteringOptions, ...options });
+                        const got = await quantizeToIndicesFrom(clustering, picture, k, options);
+                        const label = `${picture.format ?? 'ImageData'} k=${k} ${JSON.stringify(clusteringOptions)} ${JSON.stringify(options)}`;
+                        expect(Array.from(got.entries), label).toEqual(Array.from(expected.entries));
+                        expect(Array.from(got.indices), label).toEqual(Array.from(expected.indices));
+                        expect(got.transparentIndex, label).toBe(expected.transparentIndex);
                         compared++;
                     }
                 }
             }
         }
-        expect(compared).toBeGreaterThan(200);
+        expect(compared).toBeGreaterThan(100);
     }, timeLimit(60000));
 });

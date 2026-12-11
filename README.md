@@ -1,6 +1,6 @@
 # agglomerative-clustering
 
-**Exact Ward colour quantization for JavaScript. Cluster an image once, then cut it to a palette of any size in under a millisecond.** Palettes of different sizes nest, so a colour-count slider, a set of 8, 16, 32 and 64 colour versions, or an error curve cost one clustering, not one per size.
+**Exact Ward colour quantization for JavaScript. Cluster an image once, then cut it to a palette of any size in under a millisecond, on any thread.** Palettes of different sizes nest, so a colour-count slider, a set of 8, 16, 32 and 64 colour versions, or an error curve cost one clustering, not one per size.
 
 **[Try the interactive demo](https://rohanfredriksson.github.io/agglomerative-clustering/)** — quantize your own images in the browser.
 
@@ -16,7 +16,7 @@
 
 Most colour quantizers answer one question: *give me k colours*. Ask for a different k and they start over. This one builds the whole tree of an image's colours once, and a palette of any size is a cut of it: the tree merged back down to k colours.
 
-1. **Every palette size from one pass, and the palettes nest.** The 16-colour palette is the 32-colour one with pairs merged, so swatches don't jump around as the count changes. A cut takes under a millisecond<!-- bench/spikes/cut-time/cut-time.mjs → results.txt: a cut takes at most 0.28 ms, on 24 MP photos at k up to 1024; on kodim23, 0.07 to 0.15 ms -->. Median cut starts over for each k:
+1. **Every palette size from one pass, and the palettes nest.** The 16-colour palette is the 32-colour one with pairs merged, so swatches don't jump around as the count changes. A cut is synchronous and takes about 0.01 ms at 16 or 256 colours<!-- bench/spikes/api-5/js-cut-speed.mjs → results-js-cut-speed.txt -->. Median cut starts over for each k:
 
    ![Two rows of swatches for 4 to 12 colours: median cut (MMCQ) reshuffles, this library splits one swatch at a time](https://raw.githubusercontent.com/RohanFredriksson/agglomerative-clustering/master/docs/media/nesting.png)
 
@@ -48,7 +48,7 @@ import { buildPalette, quantize } from 'agglomerative-clustering';
 const { data, info } = await sharp('photo.jpg').rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 const image = { data, format: 'rgba', width: info.width, height: info.height };   // in TypeScript: format: 'rgba' as const
 
-const palette = await buildPalette(image, 8);                   // flat bytes: [r, g, b, r, g, b, ...]
+const palette = await buildPalette(image, 8);                   // palette.bytes: [r, g, b, r, g, b, ...]
 const reduced = await quantize(image, 16, { dither: true });  // the image, in 16 colours
 
 await sharp(Buffer.from(reduced.data), { raw: { width: info.width, height: info.height, channels: 4 } }).toFile('photo-16.png');
@@ -71,8 +71,9 @@ ctx.putImageData(await quantize(imageData, 16, { dither: true }), 0, 0);   // Im
 ```js
 import { buildClustering } from 'agglomerative-clustering';
 
-const { palette, shares } = await (await buildClustering(imageData)).getSwatches(6);   // six colours; the shares sum to 1
-const hex = (i) => '#' + [...palette.subarray(3 * i, 3 * i + 3)].map((v) => v.toString(16).padStart(2, '0')).join('');
+const { palette, shares } = (await buildClustering(imageData)).getSwatches(6);   // six colours; the shares sum to 1
+const bytes = palette.bytes;
+const hex = (i) => '#' + [...bytes.subarray(3 * i, 3 * i + 3)].map((v) => v.toString(16).padStart(2, '0')).join('');
 const legend = Array.from(shares, (share, i) => `${hex(i)} ${(share * 100).toFixed(1)}%`);   // ['#1a2b3c 31.4%', …]
 ```
 
@@ -86,12 +87,12 @@ import { buildClustering, quantize } from 'agglomerative-clustering';
 const clustering = await buildClustering(imageData);                   // the expensive step, done once
 
 slider.oninput = async () => {
-  const palette = await clustering.getPalette(Number(slider.value));        // under 1 ms for any k
+  const palette = clustering.getPalette(Number(slider.value));        // synchronous, about 0.01 ms
   ctx.putImageData(await quantize(imageData, palette), 0, 0);   // a few ms at 768×512
 };
 ```
 
-Input is decoded pixels (an `ImageData`, or `{ data, format, width, height }`): the formats, where pixels come from and how premultiplied alpha works are in the [API reference](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#input), and [decoding image files](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#decoding-image-files) has a recipe for Node, browsers and edge runtimes. For a page that stays responsive while it clusters, use `agglomerative-clustering/worker` (see [Workers](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#workers)). The `clustering.…` methods run on the calling thread; off the thread, `createWorker().cluster(image)` gives a handle with the same methods (in 5.0 the clustering itself does: see [Preparing for 5.0](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/migrating.md#preparing-for-50)).
+Input is decoded pixels (an `ImageData`, or `{ data, format, width, height }`): the formats, where pixels come from and how premultiplied alpha works are in the [API reference](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#input), and [decoding image files](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#decoding-image-files) has a recipe for Node, browsers and edge runtimes. For a page that stays responsive while it clusters, use `agglomerative-clustering/worker` (see [Workers](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#workers)). A clustering from a worker cuts on the calling thread like any other, so the slider above works the same with `buildClustering` from the worker entry.
 
 ## Gallery
 
@@ -109,7 +110,7 @@ import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
 
 const clustering = await buildClustering(image);
 const sizes = [4, 8, 16, 32];
-const frames = await Promise.all(sizes.map(async (k) => quantizeToIndices(image, await clustering.getPalette(k), { dither: 'ordered' })));
+const frames = await Promise.all(sizes.map((k) => quantizeToIndices(image, clustering.getPalette(k), { dither: 'ordered' })));
 ```
 
 Guides: [GIFs and palette PNGs](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#gifs-and-palette-pngs); [choosing a dither method](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#choosing-a-dither-method) for the ordered method.
@@ -138,10 +139,10 @@ Guides: [Fixed palettes](https://github.com/RohanFredriksson/agglomerative-clust
 
 <!-- snippet threads -->
 ```js
-import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
+import { buildClustering, chooseFrom, quantizeToIndices } from 'agglomerative-clustering';
 
 const clustering = await buildClustering(image);
-const choice = await clustering.chooseFrom(chart, 12);   // chart: a flat RGB Uint8Array of the colours you can buy
+const choice = await chooseFrom(clustering, chart, 12);   // chart: a flat RGB Uint8Array of the colours you can buy
 const { indices } = await quantizeToIndices(image, choice.palette);   // choice.indices: positions in `chart`
 ```
 
@@ -172,7 +173,7 @@ Docs: [Transparency](https://github.com/RohanFredriksson/agglomerative-clusterin
 ```js
 import { buildClustering } from 'agglomerative-clustering';
 
-const { palette, shares } = await (await buildClustering(image)).getSwatches(8);   // the shares sum to 1
+const { palette, shares } = (await buildClustering(image)).getSwatches(8);   // the shares sum to 1
 ```
 
 Guides: [Swatches and choosing a palette size](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#swatches-and-choosing-a-palette-size); [hex strings, heaviest first](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/guides.md#heaviest-first).
@@ -187,7 +188,7 @@ One palette for the clip, then ordered dithering: a pixel's colour depends only 
 ```js
 import { buildClustering, quantizeToIndices } from 'agglomerative-clustering';
 
-const palette = await (await buildClustering(image)).getPalette(12);   // one palette for every frame
+const palette = (await buildClustering(image)).getPalette(12);   // one palette for every frame
 const frame = await quantizeToIndices(image, palette, { dither: 'ordered' });   // repeat for each frame
 ```
 
@@ -215,26 +216,26 @@ This library clusters once and cuts four times, so its two time columns match; t
 
 ```
  image ──▶ buildClustering ──▶ a clustering ──▶ cut to k colours ──▶ a palette ──▶ map the pixels ──▶ reduced image
-           once, the slow step bytes you can     under 1 ms,          flat RGB       a few ms,
-                               store             any k                bytes          any palette
+           once, the slow step bytes you can     under 1 ms,          a Palette      a few ms,
+                               store             any thread                          any palette
 ```
 
 The one-shot functions (`buildPalette`, `quantize`, …) do every step for you. To try many palette sizes, call `buildClustering` once and cut it as often as you like.
 
 | You want | from the image | from a clustering you hold¹ | with a palette you supply |
 |---|---|---|---|
-| a palette (flat RGB) | `buildPalette` | `clustering.getPalette(k)` | |
+| a palette | `buildPalette` | `clustering.getPalette(k)` | |
 | a palette with each colour's share | | `clustering.getSwatches(k)` | |
-| the image reduced to those colours | `quantize(image, k)` | `quantize(image, await clustering.getPalette(k))` | `quantize(image, palette)` |
-| palette indices (GIF, PNG-8) | `quantizeToIndices(image, k)` | `quantizeToIndices(image, await clustering.getPalette(k))` | `quantizeToIndices(image, palette)` |
+| the image reduced to those colours | `quantize(image, k)` | `quantize(image, clustering.getPalette(k))` | `quantize(image, palette)` |
+| palette indices (GIF, PNG-8) | `quantizeToIndices(image, k)` | `quantizeToIndices(image, clustering.getPalette(k))` | `quantizeToIndices(image, palette)` |
 | its error curve, for choosing a palette size | | `clustering.getClusteringInfo()` | |
-| the `k` entries of a fixed palette (threads, bricks) that best fit | | `clustering.chooseFrom(palette, k)` | |
+| the `k` entries of a fixed palette (threads, bricks) that best fit | | `chooseFrom(clustering, palette, k)` | |
 
-A clustering you hold has **methods** that take the colours from it, and `quantize` and `quantizeToIndices` take colours you supply in place of `k`; with neither, the image is clustered for you. `buildClustering` builds a clustering, and `init` loads the WebAssembly module (optional). Most code only needs the first column.
+There are six calls: `buildClustering`, `buildPalette`, `quantize`, `quantizeToIndices`, `chooseFrom` and `init` (optional: it loads the WebAssembly module). A `Clustering` cuts itself, synchronously, on any thread. `quantize` and `quantizeToIndices` take a count, and cluster the image for you, or a palette you supply. Most code only needs the first column.
 
 The names say how much work a call does (`build…` clusters, `get…` cuts what you hold, `quantize…` maps pixels): see [Naming](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#naming).
 
-¹ A clustering from storage is plain bytes: wrap it with `new Clustering(bytes)` to get the methods back, or off the thread load it with `worker.load(bytes)`. See [Clustering methods](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#clustering-methods).
+¹ Store a clustering's `bytes`, and read them back with `new Clustering(bytes)`. See [Cutting a clustering](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md#cutting-a-clustering).
 
 Palettes come in **split order**: the palette for `k + 1` is the one for `k` with one colour split in two, so entries keep their place as `k` grows (they are not sorted by share). The options are `precision` (6 is about 3× faster at practically the same quality), `colorSpace` (`'rgb'` or `'oklab'`), `alpha`, `transparent`, `dither` (Floyd–Steinberg, Atkinson, or ordered for animation, which keeps still areas still), `signal` and `onProgress`: see the [API reference](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/api.md).
 
@@ -253,7 +254,7 @@ The gallery is where this library does well: tools where people choose the numbe
 - **[Environments](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/environments.md):** CDNs, Deno, Bun, Cloudflare Workers, serverless functions, Next.js, Angular and other bundlers, Electron, browser extensions, plugin hosts, pnpm and Yarn, and testing.
 - **[Performance and limits](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/performance.md):** servers and worker pools, memory, and large images.
 - **[Troubleshooting](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/troubleshooting.md):** what an error or a surprising result means, and what to do.
-- **[Migrating](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/migrating.md)** from 3.x, 2.x and 1.x, and the [CHANGELOG](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/CHANGELOG.md).
+- **[Migrating](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/migrating.md)** from 4.x, 3.x, 2.x and 1.x, and the [CHANGELOG](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/CHANGELOG.md).
 - **[Stability and versioning](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/stability.md):** what won't change within a major version.
 - **[How the algorithm works](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/how-it-works.md)**, with architecture notes for contributors in [CLAUDE.md](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/CLAUDE.md).
 - **[Media credits](https://github.com/RohanFredriksson/agglomerative-clustering/blob/master/docs/media/CREDITS.md)**: the gallery images are made by `docs/media/make.mjs` from the library itself.

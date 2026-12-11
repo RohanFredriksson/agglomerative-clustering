@@ -4,7 +4,7 @@ Times are from an idle laptop (Intel Core i7-1185G7, Node 24). A busy or throttl
 
 ## Speed
 
-Time and memory grow with the number of *distinct colours*, not just pixels. A 768×512 photo clusters in about 70 ms (24 ms with `precision: 6`), and every cut after that takes about 0.4 ms. A 12-megapixel photo takes 2 to 8 s exact (0.2 to 0.9 million distinct colours) and 0.1 to 0.4 s with `precision: 6`; 36 megapixels of random noise (the worst case) take about 6 s with `precision: 6`. Mapping pixels to a palette takes milliseconds: 6 ms at 768×512, 27 ms dithered (seconds for a large image dithered: [the guides](guides.md#cancelling-or-showing-progress-while-mapping-a-large-image) show how to cancel it or show progress).
+Time and memory grow with the number of *distinct colours*, not just pixels. A 768×512 photo clusters in about 70 ms (24 ms with `precision: 6`), and every cut after that takes about 0.01 ms, in JavaScript on the calling thread. <!-- bench/spikes/api-5/js-cut-speed.mjs → results-js-cut-speed.txt --> A 12-megapixel photo takes 2 to 8 s exact (0.2 to 0.9 million distinct colours) and 0.1 to 0.4 s with `precision: 6`; 36 megapixels of random noise (the worst case) take about 6 s with `precision: 6`. Mapping pixels to a palette takes milliseconds: 6 ms at 768×512, 27 ms dithered (seconds for a large image dithered: [the guides](guides.md#cancelling-or-showing-progress-while-mapping-a-large-image) show how to cancel it or show progress).
 
 For a palette, downscale first: 512 px on the long side changes the palette by about 2% and is 3 to 8 times faster. See the [benchmarks](../bench/COMPARISON.md) for comparisons with other libraries.
 
@@ -33,7 +33,7 @@ const palette = await run('buildPalette', image, 8, { precision: 6, signal: cont
 
 - **Small images wait behind large ones** in a shared pool. If you serve both, give large uploads a pool of their own.
 - **Reuse workers.** Create a few and keep them; a worker created per request and dropped keeps its thread until it is terminated (or, eventually, garbage-collected). `terminate()` on each worker shuts the pool down.
-- **Stored clusterings:** make them with `precision: 6`. An exact clustering of a noisy 4-megapixel image is 78 MB, against 5.5 MB at `precision: 6`. Read back, wrap the bytes once with `new Clustering(bytes)` and keep that object while you use it: its checksum is checked the first time an object is used (2 to 3 ms for a photo's clustering).
+- **Stored clusterings:** make them with `precision: 6`. An exact clustering of a noisy 4-megapixel image is 78 MB, against 5.5 MB at `precision: 6`. Read back, wrap the bytes once with `new Clustering(bytes)` and keep that object while you use it: the constructor checks its checksum (2 to 3 ms for a photo's clustering, about 40 ms for a million colours). <!-- bench/spikes/api-5/js-cut-speed.mjs → results-js-cut-speed.txt -->
 
 ## Memory
 

@@ -1,5 +1,5 @@
 export type ImageFormat = 'rgb' | 'rgba' | 'bgra' | 'rgbx' | 'bgrx';
-export type ErrorCode = 'invalid-argument' | 'invalid-clustering' | 'unsupported-version' | 'out-of-memory' | 'wasm-load-failed' | 'worker-terminated' | 'worker-failed' | 'invalid-handle';
+export type ErrorCode = 'invalid-argument' | 'invalid-clustering' | 'unsupported-version' | 'out-of-memory' | 'wasm-load-failed' | 'worker-terminated' | 'worker-failed';
 export type ErrorArgument = 'image' | 'k' | 'clustering' | 'palette' | 'colorSpace' | 'options' | `options.${string}`;
 export interface CodedError extends Error {
     code: ErrorCode;
@@ -12,19 +12,18 @@ export const alphaModes: readonly AlphaMode[];
 export const ditherMethods: readonly DitherMethod[];
 export const ditherSteps: readonly DitherSteps[];
 export function isCodedError(value: unknown): value is CodedError;
-interface RawImageWithAlpha<F extends 'rgba' | 'bgra' = 'rgba' | 'bgra'> {
+interface RawImageFields {
     data: Uint8Array | Uint8ClampedArray;
+    width: number;
+    height: number;
+}
+interface RawImageWithAlpha<F extends 'rgba' | 'bgra' = 'rgba' | 'bgra'> extends RawImageFields {
     format: F;
-    width?: number | undefined;
-    height?: number | undefined;
     premultiplied?: boolean | undefined;
 }
-interface RawImageWithoutAlpha<F extends 'rgb' | 'rgbx' | 'bgrx' = 'rgb' | 'rgbx' | 'bgrx'> {
-    data: Uint8Array | Uint8ClampedArray;
+interface RawImageWithoutAlpha<F extends 'rgb' | 'rgbx' | 'bgrx' = 'rgb' | 'rgbx' | 'bgrx'> extends RawImageFields {
     format: F;
-    width?: number | undefined;
-    height?: number | undefined;
-    premultiplied?: boolean | undefined;
+    premultiplied?: false | undefined;
 }
 export type RawImage<F extends ImageFormat = ImageFormat> = F extends 'rgba' | 'bgra' ? RawImageWithAlpha<F> : F extends 'rgb' | 'rgbx' | 'bgrx' ? RawImageWithoutAlpha<F> : never;
 export type PlatformImageData = typeof globalThis extends {
@@ -32,14 +31,10 @@ export type PlatformImageData = typeof globalThis extends {
         prototype: infer T;
     };
 } ? T : never;
-export type ImageResult<I extends ImageLike> = I extends Uint8Array ? Uint8Array : I extends RawImage ? Omit<I, 'data'> & {
+export type ImageLike = PlatformImageData | RawImage;
+export type ImageResult<I extends ImageLike> = I extends RawImage ? Omit<I, 'data'> & {
     data: Uint8Array;
 } : I extends PlatformImageData ? PlatformImageData : never;
-export type ImageLike = Uint8Array | PlatformImageData | RawImage;
-type SizedImage = PlatformImageData | (RawImage & {
-    width: number;
-    height: number;
-});
 export type WasmModule = typeof globalThis extends {
     WebAssembly: {
         Module: {
@@ -47,42 +42,60 @@ export type WasmModule = typeof globalThis extends {
         };
     };
 } ? M : never;
-declare const clusteringBrand: unique symbol;
-export class Palette extends Uint8Array {
-    constructor(bytes: ArrayLike<number>, colorSpace?: ColorSpace);
-    constructor(source?: ArrayLike<number> | number, colorSpace?: ColorSpace);
-    readonly colorSpace: ColorSpace;
-}
-export class Clustering extends Uint8Array {
-    constructor(bytes: Uint8Array);
-    constructor(bytes: Uint8Array | Uint8ClampedArray | readonly number[]);
-    constructor(buffer: ArrayBufferLike, byteOffset?: number, length?: number);
-    readonly [clusteringBrand]: true;
-    getPalette(this: Clustering, k: number): Promise<Palette>;
-    getSwatches(this: Clustering, k: number): Promise<Swatches>;
-    getClusteringInfo(this: Clustering): Promise<ClusteringInfo>;
-    quantize<I extends ImageLike>(this: Clustering, image: I, k: number, options?: MappingOptions): Promise<ImageResult<I>>;
-    quantizeToIndices(this: Clustering, image: ImageLike, k: number, options?: MappingIndexOptions): Promise<IndexedImage>;
-    chooseFrom(this: Clustering, palette: PaletteLike, k: number, options?: ChooseOptions): Promise<PaletteChoice>;
-}
-export interface ChooseOptions {
-    colorSpace?: ColorSpace | undefined;
-    signal?: AbortSignal | undefined;
-}
-export interface PaletteChoice {
-    indices: number[];
-    palette: Palette;
-}
-type NotClustering = {
-    readonly [clusteringBrand]?: never;
-};
-export type PaletteLike = (Palette | Uint8Array | Uint8ClampedArray | readonly number[]) & NotClustering;
 export type ColorSpace = 'rgb' | 'oklab';
-export type AlphaMode = 'weight' | 'ignore';
-export interface CancelOptions {
-    signal?: AbortSignal | undefined;
+export interface SavedPalette {
+    bytes: ArrayLike<number>;
+    colorSpace?: ColorSpace | undefined;
 }
-export interface ProgressOptions extends CancelOptions {
+export class Palette {
+    constructor(bytes: ArrayLike<number>, colorSpace?: ColorSpace);
+    constructor(saved: SavedPalette | Palette, colorSpace?: ColorSpace);
+    readonly bytes: Uint8Array;
+    readonly colorSpace: ColorSpace;
+    readonly size: number;
+    toJSON(): {
+        bytes: number[];
+        colorSpace: ColorSpace;
+    };
+}
+export interface SavedClustering {
+    formatVersion: number;
+    colorSpace: ColorSpace;
+    maxColors: number;
+    bytes: string;
+}
+export class Clustering {
+    constructor(source: Uint8Array | {
+        bytes: Uint8Array;
+    } | SavedClustering);
+    readonly bytes: Uint8Array;
+    readonly formatVersion: number;
+    readonly colorSpace: ColorSpace;
+    readonly maxColors: number;
+    getPalette(k: number): Palette;
+    getSwatches(k: number): Swatches;
+    getClusteringInfo(): ClusteringInfo;
+    toJSON(): SavedClustering;
+}
+export type PaletteLike = Palette | Uint8Array | Uint8ClampedArray | readonly number[];
+export interface Swatches {
+    palette: Palette;
+    weights: Float64Array;
+    shares: Float64Array;
+}
+export interface ClusteringInfo {
+    formatVersion: number;
+    colorSpace: ColorSpace;
+    precision: number;
+    transparent: false | number;
+    maxColors: number;
+    totalWeight: number;
+    mse: Float64Array;
+    explained: Float64Array;
+}
+export type AlphaMode = 'weight' | 'ignore';
+export interface ProgressOptions {
+    signal?: AbortSignal | undefined;
     onProgress?: ((progress: number) => void) | undefined;
 }
 export interface ClusteringOptions extends ProgressOptions {
@@ -103,27 +116,28 @@ export type DitherOptions = {
     steps?: DitherSteps | undefined;
 };
 export interface MappingOptions extends ProgressOptions {
-    colorSpace?: ColorSpace | undefined;
     dither?: boolean | number | DitherMethod | DitherOptions | undefined;
-    width?: number | undefined;
 }
-export type QuantizeOptions = ClusteringOptions & MappingOptions;
 export interface IndexOptions {
     transparent?: boolean | number | undefined;
 }
+interface NoClusteringOptions {
+    colorSpace?: never;
+    precision?: never;
+    alpha?: never;
+}
+export type QuantizeOptions = ClusteringOptions & MappingOptions;
 export type QuantizeIndexOptions = QuantizeOptions & IndexOptions;
-export type MappingIndexOptions = MappingOptions & IndexOptions;
-type CountOptions = Omit<QuantizeOptions, 'width'>;
-type CountIndexOptions = Omit<QuantizeIndexOptions, 'width'>;
-type PaletteMapOptions = Omit<MappingOptions, 'colorSpace' | 'width'>;
-type PaletteIndexMapOptions = Omit<MappingOptions & IndexOptions, 'colorSpace' | 'width'>;
+export type PaletteOptions = MappingOptions & NoClusteringOptions & {
+    transparent?: never;
+};
+export type PaletteIndexOptions = MappingOptions & NoClusteringOptions & IndexOptions;
 interface IndexedImageFields {
+    entries: Uint8Array;
     palette: Palette;
-    entries: Palette;
-    colors: Palette;
     transparentIndex: number | null;
-    width?: number | undefined;
-    height?: number | undefined;
+    width: number;
+    height: number;
 }
 export type IndexedImage = (IndexedImageFields & {
     indexBits: 8;
@@ -135,42 +149,34 @@ export type IndexedImage = (IndexedImageFields & {
     indexBits: 32;
     indices: Uint32Array;
 });
+export interface ChooseOptions {
+    colorSpace?: ColorSpace | undefined;
+    signal?: AbortSignal | undefined;
+}
+export interface PaletteChoice {
+    indices: number[];
+    palette: Palette;
+}
 export interface InitOptions {
     wasm?: string | URL | ArrayBuffer | ArrayBufferView | WasmModule | undefined;
 }
 export const version: string;
 export const formatVersion: number;
 export function init(options?: InitOptions): Promise<void>;
-export function buildClustering(image: SizedImage, options?: ClusteringOptions): Promise<Clustering>;
 export function buildClustering(image: ImageLike, options?: ClusteringOptions): Promise<Clustering>;
-export function buildPalette(image: SizedImage, k: number, options?: ClusteringOptions): Promise<Palette>;
 export function buildPalette(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Palette>;
-export interface Swatches {
-    palette: Palette;
-    weights: Float64Array;
-    shares: Float64Array;
-}
-export function buildSwatches(image: ImageLike, k: number, options?: ClusteringOptions): Promise<Swatches>;
-export interface ClusteringInfo {
-    formatVersion: number;
-    colorSpace: ColorSpace;
-    precision: number;
-    transparent: false | number;
-    maxColors: number;
-    totalWeight: number;
-    mse: Float64Array;
-    explained: Float64Array;
-}
-export function quantize<I extends SizedImage>(image: I, k: number, options?: CountOptions): Promise<ImageResult<I>>;
-export function quantize<I extends SizedImage>(image: I, palette: PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<I>>;
-export function quantize<I extends SizedImage>(image: I, colors: number | PaletteLike, options?: PaletteMapOptions): Promise<ImageResult<I>>;
 export function quantize<I extends ImageLike>(image: I, k: number, options?: QuantizeOptions): Promise<ImageResult<I>>;
-export function quantize<I extends ImageLike>(image: I, colors: number | PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
-export function quantizeWithPalette<I extends ImageLike>(image: I, palette: PaletteLike, options?: MappingOptions): Promise<ImageResult<I>>;
-export function quantizeToIndices(image: SizedImage, k: number, options?: CountIndexOptions): Promise<IndexedImage>;
-export function quantizeToIndices(image: SizedImage, palette: PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
-export function quantizeToIndices(image: SizedImage, colors: number | PaletteLike, options?: PaletteIndexMapOptions): Promise<IndexedImage>;
+export function quantize<I extends ImageLike>(image: I, palette: PaletteLike, options?: PaletteOptions): Promise<ImageResult<I>>;
+export function quantize<I extends ImageLike>(image: I, colors: number | PaletteLike, options?: PaletteOptions): Promise<ImageResult<I>>;
 export function quantizeToIndices(image: ImageLike, k: number, options?: QuantizeIndexOptions): Promise<IndexedImage>;
-export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
-export function quantizeToIndicesWithPalette(image: ImageLike, palette: PaletteLike, options?: MappingIndexOptions): Promise<IndexedImage>;
-export {};
+export function quantizeToIndices(image: ImageLike, palette: PaletteLike, options?: PaletteIndexOptions): Promise<IndexedImage>;
+export function quantizeToIndices(image: ImageLike, colors: number | PaletteLike, options?: PaletteIndexOptions): Promise<IndexedImage>;
+export function chooseFrom(clustering: Clustering, palette: PaletteLike, k: number, options?: ChooseOptions): Promise<PaletteChoice>;
+export interface Engine {
+    init(options?: InitOptions): Promise<void>;
+    buildClustering: typeof buildClustering;
+    buildPalette: typeof buildPalette;
+    quantize: typeof quantize;
+    quantizeToIndices: typeof quantizeToIndices;
+    chooseFrom: typeof chooseFrom;
+}
