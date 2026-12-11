@@ -44,6 +44,8 @@ async function quantizeToIndicesFrom(clustering, image, k, options = {}) {
 }
 ```
 
+**Errors from removed names.** In JavaScript without types, a removed name fails where it is called, with no `code`: `buildSwatches is not a function` or `quantizeWithPalette is not a function` (a named ES import of either fails earlier, when the module loads), `clustering.quantize is not a function`, `clustering.quantizeToIndices is not a function`, `clustering.chooseFrom is not a function`, `worker.cluster is not a function` and `worker.load is not a function`. Each is in the table above. Search your code for `.entries` passed to `quantize` too: see the first item below.
+
 **What no type could mark.** These change with no name to strike through. The first two give wrong output without an error:
 
 - **`result.entries` used as a palette.** In 4.5 `entries` was a `Palette`; in 5.0 it is a plain `Uint8Array`, the transparent entry included. Mapping with it (`quantize(next, result.entries)`) now matches in RGB even for an OKLab result, and turns the transparent entry into an ordinary black colour. Map with `result.palette`, and give `entries` only to an encoder.
@@ -62,6 +64,8 @@ async function quantizeToIndicesFrom(clustering, image, k, options = {}) {
 - **A 4.x palette** handed to 5.0 (by a dependency still on 4.x) is read with its colour space, as a bridge; it is not a `Palette` (`instanceof` is false), and a 4.x clustering is bytes, which `new Clustering(bytes)` takes.
 
 ## From 3.x to 4.0
+
+Going from 3.x straight to 5.0, read this section for the renames, then [From 4.x to 5.0](#from-4x-to-50): `worker.load`, the handles, `buildSwatches`, `…WithPalette` and the `quantize` and `quantizeToIndices` methods named below are gone in 5.0.
 
 4.0 was built in two parts, and both are in: premultiplied input, an image object that rejects keys it doesn't know, and result types that keep the input's (part 1); the removal of the deprecated names, and errors where 3.x warned or ignored a mistake (part 2). The removed names are in [Removed names](#removed-names-34-and-38-deprecations) below. Output for every input that still works is unchanged: palettes, weights and mapped images are the same as 3.8's. What can affect any code, whatever it passes: a bare `Uint8Array` that looks like RGB or grey, `transparent` on a format with no alpha, the removed names, a worker script from another version, and Node 22.12+. The type items (a reused variable, `interface X extends RawImage`, the `data` type) and the unknown-key and `premultiplied` items are costs for code that passes `{ data, format }` objects.
 

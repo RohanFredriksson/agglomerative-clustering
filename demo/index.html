@@ -157,16 +157,18 @@ async function remap() {
     $('kValue').textContent = k;
     $('ditherValue').textContent = dither ? `${Math.round(dither * 100)}%` : 'off';
     const start = performance.now();
-    const palette = await clustering.getPalette(k);
-    const output = await quantize(image, palette, { colorSpace: $('colorSpace').value, dither });
+    // The cut is synchronous; the palette is matched in the colour space the clustering was made in.
+    const palette = clustering.getPalette(k);
+    const output = await quantize(image, palette, { dither });
     if (ticket !== mapping) {return;}
     $('statMap').textContent = ms(performance.now() - start);
     result.getContext('2d').putImageData(output, 0, 0);
-    $('resultCaption').textContent = `Quantized to ${palette.length / 3} colour${palette.length === 3 ? '' : 's'}`;
+    $('resultCaption').textContent = `Quantized to ${palette.size} colour${palette.size === 1 ? '' : 's'}`;
     const swatches = $('palette');
-    swatches.replaceChildren(...Array.from({ length: palette.length / 3 }, (_, i) => {
+    const bytes = palette.bytes;
+    swatches.replaceChildren(...Array.from({ length: palette.size }, (_, i) => {
         const div = document.createElement('div');
-        const [r, g, b] = palette.subarray(i * 3, i * 3 + 3);
+        const [r, g, b] = bytes.subarray(i * 3, i * 3 + 3);
         div.style.background = `rgb(${r} ${g} ${b})`;
         div.title = '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
         return div;

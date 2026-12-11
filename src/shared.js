@@ -228,7 +228,7 @@ export const imageCopy = (image) => {
     const data = image.data;
     const format = image.format;
     if (!data || !format) {
-        throw fail('invalid-argument', `Invalid image: expected object with \`data\` and \`format\`.${imageHint(image)}`, 'image');
+        throw fail('invalid-argument', `Invalid image: expected object with \`data\`, \`format\`, \`width\` and \`height\`.${imageHint(image)}`, 'image');
     }
     const copy = Object.create(null);
     copy.data = data;
@@ -540,7 +540,7 @@ const state = new WeakMap();
 // Node's console.log and util.inspect call this (other environments ignore it), so a value shows what it is.
 const inspect = Symbol.for('nodejs.util.inspect.custom');
 const notIterable = (name, what) => function () {
-    throw new TypeError(`A ${name} is not a list of bytes: use ${name.toLowerCase()}.bytes (${what}).`);
+    throw new TypeError(`A ${name} is not a list of bytes: use ${name.toLowerCase()}.bytes (${what}); in tests, compare .bytes or .toJSON().`);
 };
 // Defines the public fields as own, enumerable, read-only properties, so a structured clone carries them and `toEqual`
 // compares them. `bytes` is an accessor that copies on each read: changing what it gives changes nothing.
@@ -769,7 +769,7 @@ const needsWeights = (header) => {
 // expecting it to apply) would be silently ignored, so it is an error. undefined is fine.
 const noOptions = (name, extra) => {
     if (extra.some((value) => value !== undefined)) {
-        throw fail('invalid-argument', `Invalid arguments: clustering.${name} takes no options (a clustering already records its colour space, precision and cutoff). To map pixels with options, pass the palette to quantize(image, palette, options).`, 'options');
+        throw fail('invalid-argument', `Invalid options: clustering.${name} takes none (a clustering already records its colour space, precision and cutoff). To map pixels with options, pass the palette to quantize(image, palette, options).`, 'options');
     }
 };
 
@@ -833,6 +833,8 @@ export class Clustering {
                 return;
             }
             bytes = source.bytes;
+            // Another copy's accessor gives a fresh copy, but a value that only carries the brand might not.
+            if (isUint8Array(bytes)) {bytes = bytes.slice();}
             if (!isUint8Array(bytes)) {throw fail('invalid-clustering', "Invalid clustering: its bytes are not a Uint8Array.", 'clustering');}
         } else if (isUint8Array(source)) {
             bytes = source.slice();

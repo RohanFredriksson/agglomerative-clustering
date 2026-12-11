@@ -44,11 +44,11 @@ export type WasmModule = typeof globalThis extends {
 } ? M : never;
 export type ColorSpace = 'rgb' | 'oklab';
 export interface SavedPalette {
-    bytes: ArrayLike<number>;
+    bytes: Uint8Array | Uint8ClampedArray | readonly number[];
     colorSpace?: ColorSpace | undefined;
 }
 export class Palette {
-    constructor(bytes: ArrayLike<number>, colorSpace?: ColorSpace);
+    constructor(bytes: Uint8Array | Uint8ClampedArray | readonly number[], colorSpace?: ColorSpace);
     constructor(saved: SavedPalette | Palette, colorSpace?: ColorSpace);
     readonly bytes: Uint8Array;
     readonly colorSpace: ColorSpace;

@@ -27,18 +27,24 @@ export async function agglomerative(name = 'agglomerative', distPath = 'dist/ind
     const { dither, ...clusterOptions } = options;
     const has = Object.keys(options).length > 0;
     const cluster = has ? [clusterOptions] : [];
-    const quantizeOptions = (image) => has ? [{ ...clusterOptions, ...(dither ? { dither, width: image.width } : {}) }] : [];
+    // 5.0 takes the width from the image; earlier builds took it as an option for dithering.
+    const before5 = Number(String(ac.version ?? '0').split('.')[0]) < 5;
+    const quantizeOptions = (image) => has ? [{ ...clusterOptions, ...(dither ? { dither, ...(before5 ? { width: image.width } : {}) } : {}) }] : [];
+    // A sized image object, which every build from 4.0 reads; 5.0 needs it.
+    const sized = (image) => ({ data: image.rgba, format: 'rgba', width: image.width, height: image.height });
+    // Flat RGB bytes, from a 5.0 Palette (its `bytes`) or an older build's tagged Uint8Array.
+    const flat = (palette) => palette.bytes ?? palette;
     return {
         name,
-        palette: (image, k) => (ac.buildPalette ?? ac.getPalette)(image.rgba, k, ...cluster),
+        palette: async (image, k) => flat(await (ac.buildPalette ?? ac.getPalette)(sized(image), k, ...cluster)),
         // The point of a hierarchical clustering: cluster once, then cut it at any k.
         paletteSweep: async (image, ks) => {
-            const clustering = await (ac.buildClustering ?? ac.getClustering)(image.rgba, ...cluster);
+            const clustering = await (ac.buildClustering ?? ac.getClustering)(sized(image), ...cluster);
             const palettes = [];
-            for (const k of ks) {palettes.push(await (clustering.getPalette ? clustering.getPalette(k) : ac.getPaletteFromClustering(clustering, k)));}
+            for (const k of ks) {palettes.push(flat(await (clustering.getPalette ? clustering.getPalette(k) : ac.getPaletteFromClustering(clustering, k))));}
             return palettes;
         },
-        quantize: (image, k) => ac.quantize(image.rgba, k, ...quantizeOptions(image)),
+        quantize: (image, k) => ac.quantize(sized(image), k, ...quantizeOptions(image)),
     };
 }
 

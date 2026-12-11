@@ -667,6 +667,9 @@ export const quantize = async (image, colors, options) => {
     image = load(image);
     const k = checkK(colors, true);
     const o = parseOptions(options, quantizeOptions, image);
+    // Sliced, the image is read again for the mapping after the clustering has yielded: once the module is loaded `load`
+    // keeps the caller's array, which could have changed by then, so take a copy now (before the first load it is one).
+    if (isControlled(o) && Module) {image = {...image, data: image.data.slice()};}
     const wasm = Module || await acquire();
 
     if (isControlled(o)) {
@@ -691,6 +694,9 @@ export const quantizeToIndices = async (image, colors, options) => {
     image = load(image);
     const k = checkK(colors, true);
     const o = parseOptions(options, quantizeIndexOptions, image);
+    // Sliced, the image is read again for the mapping after the clustering has yielded: once the module is loaded `load`
+    // keeps the caller's array, which could have changed by then, so take a copy now (before the first load it is one).
+    if (isControlled(o) && Module) {image = {...image, data: image.data.slice()};}
     const wasm = Module || await acquire();
 
     if (isControlled(o)) {

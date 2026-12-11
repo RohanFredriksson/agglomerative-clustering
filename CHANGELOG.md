@@ -22,6 +22,10 @@ The first beta of 5.0: `Palette` and `Clustering` become classes, and the API is
 - The `width` option; `IndexedImage.colors`; `new Palette(length)` and `new Palette()`; `new Clustering` from anything but bytes, a clone or a saved form; the types `MappingIndexOptions` and `CancelOptions`.
 - The WebAssembly exports that served them (`_get_palette_weights`, `_quantize_with_clustering`, `_quantize_indices_with_clustering`).
 
+### Fixed
+
+- `quantize(image, k)` and `quantizeToIndices(image, k)` with `signal` or `onProgress` read the image's pixels a second time for the mapping, after the clustering had yielded, so changing the array right after the call (a frame loop reusing one buffer) mapped the changed pixels. They now take the pixels at the call, like every other function. The same bug is in 4.x.
+
 ## 4.5.0
 
 ### Added

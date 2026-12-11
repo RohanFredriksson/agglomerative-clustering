@@ -145,7 +145,7 @@ export type ColorSpace = 'rgb' | 'oklab';
 /** A palette as `palette.toJSON()` gives it, and as a structured clone of a `Palette` (`postMessage`, IndexedDB) leaves it. */
 export interface SavedPalette {
     /** Flat RGB bytes: a `Uint8Array`, or an array of whole numbers from 0 to 255, whole colours (a multiple of 3). */
-    bytes: ArrayLike<number>;
+    bytes: Uint8Array | Uint8ClampedArray | readonly number[];
     /** The space the colours were made in. Absent means `'rgb'`. */
     colorSpace?: ColorSpace | undefined;
 }
@@ -167,7 +167,7 @@ export class Palette {
      * copied), whole colours (a multiple of 3; empty is allowed). Nothing is coerced into a byte, so `[300, 0, 0]` or a
      * string is an `invalid-argument` error. `colorSpace` defaults to `'rgb'`.
      */
-    constructor(bytes: ArrayLike<number>, colorSpace?: ColorSpace);
+    constructor(bytes: Uint8Array | Uint8ClampedArray | readonly number[], colorSpace?: ColorSpace);
     /**
      * A palette from another `Palette` (a copy), `toJSON()`'s output, or a structured clone of one: its bytes and colour
      * space. Other keys (`size`) are ignored and worked out again. `colorSpace`, if given, replaces the saved one.

@@ -47,6 +47,20 @@ describe('bytes are read when the call is made', () => {
         expect(Array.from((await palette).bytes)).toEqual(red);
     });
 
+    // quantize with a count clusters and then maps the same pixels: the mapping must not read the array again.
+    it('in the main entry, quantize and quantizeToIndices with a count, sliced', async () => {
+        await ac.init();
+        const image = solidBytes(red);
+        const signal = new AbortController().signal;
+        const mapped = ac.quantize(rgba(image, 10), 2, { signal });
+        const indexed = ac.quantizeToIndices(rgba(image, 10), 2, { onProgress() {} });
+        paint(image, blue);
+        expect(Array.from((await mapped).data.subarray(0, 4))).toEqual([...red, 255]);
+        const result = await indexed;
+        expect(Array.from(result.palette.bytes)).toEqual(red);
+        expect(Array.from(result.indices)).toEqual(new Array(100).fill(0));
+    });
+
     it('in the main entry, for clusterings and palettes', async () => {
         const lib = await fresh();
         const bytes = (await ac.buildClustering(solid(red))).bytes;
