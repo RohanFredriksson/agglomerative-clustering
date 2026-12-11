@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.0.0-beta.1 (unreleased)
+## 5.0.0-beta.1
 
 The first beta of 5.0: `Palette` and `Clustering` become classes, and the API is six calls. It goes to the `next` dist-tag; `^4` ranges in `package.json` keep 4.x. Palettes, clusterings, swatches, indices and mapped images are byte-identical to 4.5's for every call that still works, and clusterings stored by 3.x and 4.x read unchanged. [From 4.x to 5.0](docs/migrating.md#from-4x-to-50) lists every change, the silent ones first. Calls on a page aren't sliced by default yet: that is beta.2.
 
